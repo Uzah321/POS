@@ -1,8 +1,10 @@
 import { useState, useRef } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { inventoryApi, productsApi, warehousesApi } from '../api';
+import { inventoryApi, productsApi, reportsApi, warehousesApi } from '../api';
 import { Search, AlertTriangle, Loader2, Plus, X, PackagePlus, FileSpreadsheet, ChefHat } from 'lucide-react';
+import { useAuthStore } from '../stores/authStore';
+import { useCurrencyStore } from '../stores/currencyStore';
 import Pagination from '../components/ui/Pagination';
 import toast from 'react-hot-toast';
 import { offlineMutate } from '../lib/offlineMutation';
@@ -32,6 +34,18 @@ export default function InventoryPage() {
   const { data, isLoading } = useQuery({
     queryKey: ['inventory', search, page, filter, branchId],
     queryFn: () => inventoryApi.stockLevels({ search, page, per_page: 30, filter, ...(branchId ? { branch_id: Number(branchId) } : {}) }).then(r => r.data?.data),
+  });
+
+  // What the stock on hand cost and what it makes if it all sells. Cost prices
+  // are report figures, so only someone who can open Reports sees them here.
+  const { hasPermission, hasRole } = useAuthStore();
+  const canSeeValue = hasRole('admin') || hasPermission('view_reports');
+  const { format: fmt } = useCurrencyStore();
+  const { data: valuation } = useQuery({
+    // Under 'inventory' so every stock change that refreshes the list refreshes this too.
+    queryKey: ['inventory', 'valuation', branchId],
+    queryFn: () => reportsApi.stockValuation(branchId ? { branch_id: Number(branchId) } : {}).then(r => r.data?.data),
+    enabled: canSeeValue,
   });
 
   const { data: warehousesData } = useQuery({
@@ -114,6 +128,39 @@ export default function InventoryPage() {
           </button>
         </div>
       </div>
+
+      {canSeeValue && valuation && (
+        <div className="space-y-2">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+            <div className="bg-white rounded-md p-5 shadow-sm border border-gray-100">
+              <p className="text-sm text-gray-500">Stock at cost</p>
+              <p className="text-2xl font-bold text-gray-900 mt-1">{fmt(Number(valuation.cost_value) || 0)}</p>
+              <p className="text-xs text-gray-400 mt-1">{valuation.products_in_stock} products in stock</p>
+            </div>
+            <div className="bg-white rounded-md p-5 shadow-sm border border-gray-100">
+              <p className="text-sm text-gray-500">Stock at selling price</p>
+              <p className="text-2xl font-bold text-blue-600 mt-1">{fmt(Number(valuation.selling_value) || 0)}</p>
+              <p className="text-xs text-gray-400 mt-1">At today's prices</p>
+            </div>
+            <div className="bg-white rounded-md p-5 shadow-sm border border-gray-100">
+              <p className="text-sm text-gray-500">Expected profit</p>
+              <p className={`text-2xl font-bold mt-1 ${Number(valuation.expected_profit) >= 0 ? 'text-green-600' : 'text-red-600'}`}>{fmt(Number(valuation.expected_profit) || 0)}</p>
+              <p className="text-xs text-gray-400 mt-1">{valuation.margin}% margin if all of it sells</p>
+            </div>
+          </div>
+          {(valuation.without_cost > 0 || valuation.without_price > 0) && (
+            <p className="flex items-start gap-1.5 text-xs text-amber-700">
+              <AlertTriangle size={13} className="mt-0.5 shrink-0" />
+              <span>
+                {[
+                  valuation.without_cost > 0 && `${valuation.without_cost} in-stock product${valuation.without_cost === 1 ? ' has' : 's have'} no cost price, so the profit reads higher than it is`,
+                  valuation.without_price > 0 && `${valuation.without_price} ${valuation.without_price === 1 ? 'has' : 'have'} no selling price, so it reads lower`,
+                ].filter(Boolean).join('; ')}. Set the prices in Products.
+              </span>
+            </p>
+          )}
+        </div>
+      )}
 
       <div className="bg-white rounded-md shadow-sm border border-gray-100 overflow-hidden">
         <div className="p-4 border-b border-gray-100 flex flex-wrap gap-3 items-center">

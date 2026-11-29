@@ -123,6 +123,7 @@ export const reportsApi = {
   dashboard: (params?: object) => api.get('/reports/dashboard', { params }),
   sales: (params?: object) => api.get('/reports/sales', { params }),
   inventory: (params?: object) => api.get('/reports/inventory', { params }),
+  stockValuation: (params?: object) => api.get('/reports/stock-valuation', { params }),
   profitLoss: (params?: object) => api.get('/reports/profit-loss', { params }),
   cashierPerformance: (params?: object) => api.get('/reports/cashier-performance', { params }),
   categories: (params?: object) => api.get('/reports/categories', { params }),

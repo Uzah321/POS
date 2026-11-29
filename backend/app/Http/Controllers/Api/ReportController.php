@@ -335,10 +335,88 @@ class ReportController extends BaseApiController
         ]);
     }
 
+    /**
+     * What the stock on hand cost and what it sells for at today's prices, per
+     * product id. Only stock there to sell counts: an active product whose stock
+     * is tracked, never a made-to-order item (its "stock" is only how many its
+     * ingredients could make) and never a balance below zero. A variant is
+     * valued at its own prices when it has them, as the till charges it. Every
+     * stock value and expected profit in this controller comes from here, so
+     * the Inventory page and each report tab agree.
+     *
+     * @return \Illuminate\Support\Collection<int, array{cost_value: float, selling_value: float, no_cost: bool, no_price: bool}>
+     */
+    private function stockValues(?int $branchId, ?string $businessType, ?int $warehouseId = null, ?int $categoryId = null): \Illuminate\Support\Collection
+    {
+        $products = Product::query()
+            ->select('products.id')
+            ->where('products.is_active', true)
+            ->where('products.track_stock', true)
+            ->where('products.made_to_order', false)
+            ->when($branchId, fn($q) => $q->where('products.branch_id', $branchId))
+            ->when($businessType, fn($q) => $this->scopeProductsToBusinessType($q, $businessType))
+            ->when($categoryId, fn($q) => $q->where('products.category_id', $categoryId));
+
+        return DB::table('stocks')
+            ->join('products', 'products.id', '=', 'stocks.product_id')
+            ->leftJoin('product_variants', 'product_variants.id', '=', 'stocks.product_variant_id')
+            ->whereIn('stocks.product_id', $products)
+            ->when($warehouseId, fn($q) => $q->where('stocks.warehouse_id', $warehouseId))
+            ->groupBy('stocks.product_id', 'stocks.product_variant_id')
+            ->selectRaw('stocks.product_id, SUM(stocks.quantity) as qty,
+                MAX(COALESCE(NULLIF(product_variants.cost_price, 0), products.cost_price, 0)) as unit_cost,
+                MAX(COALESCE(NULLIF(product_variants.selling_price, 0), products.selling_price, 0)) as unit_price')
+            ->get()
+            ->filter(fn($row) => (float) $row->qty > 0)
+            ->groupBy('product_id')
+            ->map(fn($rows) => [
+                'cost_value'    => $rows->sum(fn($r) => (float) $r->qty * (float) $r->unit_cost),
+                'selling_value' => $rows->sum(fn($r) => (float) $r->qty * (float) $r->unit_price),
+                'no_cost'       => $rows->contains(fn($r) => (float) $r->unit_cost <= 0),
+                'no_price'      => $rows->contains(fn($r) => (float) $r->unit_price <= 0),
+            ]);
+    }
+
+    /**
+     * GET /reports/stock-valuation — the stock on hand at cost, at selling
+     * price, and the profit it makes if it all sells at today's prices.
+     */
+    public function stockValuation(Request $request): \Illuminate\Http\JsonResponse
+    {
+        $values = $this->stockValues(
+            $this->effectiveBranchId($request),
+            $this->effectiveBusinessType($request),
+            $request->integer('warehouse_id') ?: null,
+            $request->integer('category_id') ?: null,
+        );
+
+        $cost    = (float) $values->sum('cost_value');
+        $selling = (float) $values->sum('selling_value');
+        $profit  = $selling - $cost;
+
+        return $this->success([
+            'cost_value'        => $cost,
+            'selling_value'     => $selling,
+            'expected_profit'   => $profit,
+            'margin'            => $selling > 0 ? round(($profit / $selling) * 100, 2) : 0,
+            'products_in_stock' => $values->count(),
+            // Stock with no cost price makes the profit look bigger than it is;
+            // stock with no selling price makes it look smaller.
+            'without_cost'      => $values->where('no_cost', true)->count(),
+            'without_price'     => $values->where('no_price', true)->count(),
+        ]);
+    }
+
     public function inventoryReport(Request $request): \Illuminate\Http\JsonResponse
     {
         $branchId = $this->effectiveBranchId($request);
         $businessType = $this->effectiveBusinessType($request);
+        $values = $this->stockValues(
+            $branchId,
+            $businessType,
+            $request->integer('warehouse_id') ?: null,
+            $request->integer('category_id') ?: null,
+        );
         // 'stocks.warehouse' is never read below — only stocks.quantity is
         // summed — so eager-loading each stock row's warehouse just doubled
         // the query cost for no reason.
@@ -349,7 +427,7 @@ class ReportController extends BaseApiController
             ->when($request->category_id, fn($q) => $q->where('category_id', $request->category_id))
             ->when($request->warehouse_id, fn($q) => $q->whereHas('stocks', fn($s) => $s->where('warehouse_id', $request->warehouse_id)))
             ->get()
-            ->map(function ($product) use ($request) {
+            ->map(function ($product) use ($request, $values) {
                 // A made-to-order product (e.g. a pizza) never carries real stock rows —
                 // its accessor derives availability from its recipe's ingredients instead.
                 $stockQty = $product->made_to_order
@@ -362,6 +440,9 @@ class ReportController extends BaseApiController
                 // matches the "out"/"low" definition used by
                 // InventoryController::stockLevels and the Products page, so a
                 // product doesn't read as low/out here while showing fine everywhere else.
+                $value = $values->get($product->id);
+                $costValue = $value['cost_value'] ?? 0.0;
+                $sellingValue = $value['selling_value'] ?? 0.0;
                 return [
                     'id'            => $product->id,
                     'name'          => $product->name,
@@ -370,7 +451,9 @@ class ReportController extends BaseApiController
                     'cost_price'    => $product->cost_price,
                     'selling_price' => $product->selling_price,
                     'stock_qty'     => $stockQty,
-                    'stock_value'   => $stockQty * $product->cost_price,
+                    'stock_value'   => $costValue,
+                    'selling_value' => $sellingValue,
+                    'expected_profit' => $sellingValue - $costValue,
                     'reorder_level' => $product->reorder_level,
                     'is_low_stock'  => $product->track_stock && $stockQty > 0 && $stockQty <= $product->reorder_level,
                     'is_out'        => $product->track_stock && $stockQty <= 0,
@@ -380,6 +463,8 @@ class ReportController extends BaseApiController
         $summary = [
             'total_products'   => $products->count(),
             'total_stock_value'=> $products->sum('stock_value'),
+            'total_selling_value' => $products->sum('selling_value'),
+            'expected_profit'  => $products->sum('expected_profit'),
             'low_stock_count'  => $products->where('is_low_stock', true)->count(),
             'out_of_stock'     => $products->where('is_out', true)->count(),
         ];
@@ -680,7 +765,14 @@ class ReportController extends BaseApiController
             })
             ->keyBy('product_id');
 
-        $data = $products->map(function ($product) use ($warehouseId, $unitsSold) {
+        $values = $this->stockValues(
+            $branchId,
+            $businessType,
+            $warehouseId ? (int) $warehouseId : null,
+            $categoryId ? (int) $categoryId : null,
+        );
+
+        $data = $products->map(function ($product) use ($warehouseId, $unitsSold, $values) {
             // A made-to-order product's availability comes from its recipe's
             // ingredients, not a real stock row — use the accessor for it.
             $currentStock = $product->made_to_order
@@ -698,7 +790,7 @@ class ReportController extends BaseApiController
                 'reorder_level' => $product->reorder_level,
                 'units_sold'    => $sold?->units_sold ?? 0,
                 'revenue'       => $sold?->revenue ?? 0,
-                'stock_value'   => $currentStock * $product->cost_price,
+                'stock_value'   => $values->get($product->id)['cost_value'] ?? 0.0,
                 'is_low_stock'  => $product->track_stock && $currentStock > 0 && $currentStock <= $product->reorder_level,
                 'is_out'        => $product->track_stock && $currentStock <= 0,
             ];

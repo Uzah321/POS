@@ -186,8 +186,8 @@ export default function ReportsPage() {
       );
     } else if (tab === 'Inventory' && invData?.products) {
       exportToExcel(
-        [['Product', 'SKU', 'Category', 'Cost Price', 'Selling Price', 'Stock Qty', 'Stock Value', 'Reorder Level', 'Status'],
-         ...invData.products.map((p: any) => [p.name, p.sku, p.category, p.cost_price, p.selling_price, p.stock_qty, p.stock_value, p.reorder_level, p.is_out ? 'OUT' : p.is_low_stock ? 'LOW' : 'OK'])],
+        [['Product', 'SKU', 'Category', 'Cost Price', 'Selling Price', 'Stock Qty', 'Value at Cost', 'Value at Selling Price', 'Expected Profit', 'Reorder Level', 'Status'],
+         ...invData.products.map((p: any) => [p.name, p.sku, p.category, p.cost_price, p.selling_price, p.stock_qty, p.stock_value, p.selling_value, p.expected_profit, p.reorder_level, p.is_out ? 'OUT' : p.is_low_stock ? 'LOW' : 'OK'])],
         `inventory-report`
       );
     } else if (tab === 'Cashier Performance' && Array.isArray(cpData)) {
@@ -401,15 +401,21 @@ export default function ReportsPage() {
       {/* Inventory */}
       {tab === 'Inventory' && invData && (
         <div className="space-y-4">
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-            {[['Total Products', invData.summary?.total_products], ['Stock Value', fmt(invData.summary?.total_stock_value || 0)], ['Low Stock', invData.summary?.low_stock_count]].map(([label, val]) => (
-              <div key={label} className="bg-white rounded-md p-5 shadow-sm border border-gray-100"><p className="text-sm text-gray-500">{label}</p><p className="text-2xl font-bold text-gray-900 mt-1">{val}</p></div>
+          <div className="grid grid-cols-1 sm:grid-cols-3 xl:grid-cols-5 gap-4">
+            {[
+              ['Total Products', invData.summary?.total_products, 'text-gray-900'],
+              ['Stock at Cost', fmt(invData.summary?.total_stock_value || 0), 'text-gray-900'],
+              ['Stock at Selling Price', fmt(invData.summary?.total_selling_value || 0), 'text-blue-600'],
+              ['Expected Profit', fmt(invData.summary?.expected_profit || 0), (invData.summary?.expected_profit ?? 0) >= 0 ? 'text-green-600' : 'text-red-600'],
+              ['Low Stock', invData.summary?.low_stock_count, 'text-gray-900'],
+            ].map(([label, val, color]) => (
+              <div key={label} className="bg-white rounded-md p-5 shadow-sm border border-gray-100"><p className="text-sm text-gray-500">{label}</p><p className={`text-2xl font-bold mt-1 ${color}`}>{val}</p></div>
             ))}
           </div>
           <div className="bg-white rounded-md border border-gray-100 overflow-hidden">
             <div className="overflow-x-auto">
-              <table className="w-full text-sm min-w-[900px]">
-                <thead className="bg-gray-50"><tr>{['Product','SKU','Category','Cost','Sell Price','Stock','Value','Status'].map(h=><th key={h} className="px-4 py-2 text-left text-xs font-semibold text-gray-500 uppercase">{h}</th>)}</tr></thead>
+              <table className="w-full text-sm min-w-[1100px]">
+                <thead className="bg-gray-50"><tr>{['Product','SKU','Category','Cost','Sell Price','Stock','Value at Cost','Value at Sell Price','Expected Profit','Status'].map(h=><th key={h} className="px-4 py-2 text-left text-xs font-semibold text-gray-500 uppercase">{h}</th>)}</tr></thead>
                 <tbody className="divide-y divide-gray-100">
                   {invData.products?.map((p: any) => (
                     <tr key={p.id} className="hover:bg-gray-50">
@@ -420,6 +426,8 @@ export default function ReportsPage() {
                       <td className="px-4 py-2">{fmt(p.selling_price)}</td>
                       <td className="px-4 py-2 font-semibold">{p.stock_qty}</td>
                       <td className="px-4 py-2">{fmt(p.stock_value)}</td>
+                      <td className="px-4 py-2">{fmt(p.selling_value ?? 0)}</td>
+                      <td className={`px-4 py-2 ${(p.expected_profit ?? 0) < 0 ? 'text-red-600' : ''}`}>{fmt(p.expected_profit ?? 0)}</td>
                       <td className="px-4 py-2">{p.is_out ? <span className="text-xs bg-red-100 text-red-700 px-2 py-0.5 rounded-full">Out</span> : p.is_low_stock ? <span className="text-xs bg-yellow-100 text-yellow-700 px-2 py-0.5 rounded-full">Low</span> : <span className="text-xs bg-green-100 text-green-700 px-2 py-0.5 rounded-full">OK</span>}</td>
                     </tr>
                   ))}

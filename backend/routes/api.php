@@ -198,6 +198,7 @@ Route::middleware(['auth:sanctum', 'license'])->group(function () {
     Route::middleware('permission:view_reports')->group(function () {
         Route::get('/reports/sales', [ReportController::class, 'salesReport']);
         Route::get('/reports/inventory', [ReportController::class, 'inventoryReport']);
+        Route::get('/reports/stock-valuation', [ReportController::class, 'stockValuation']);
         Route::get('/reports/profit-loss', [ReportController::class, 'profitLoss']);
         Route::get('/reports/cashier-performance', [ReportController::class, 'cashierPerformance']);
         Route::get('/reports/sales-by-table', [ReportController::class, 'salesByTable']);

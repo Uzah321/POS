@@ -90,6 +90,9 @@ class _PaymentScreenState extends State<PaymentScreen> {
       'payments': [
         {'method': _method, 'amount': cart.total},
       ],
+      // The currency the till took the payment in, so cash is counted per currency at cash-up.
+      'currency_code': s.currency.code,
+      'exchange_rate': s.currency.rate,
       'discount_value': 0,
       'client_ref': _saleRef,
     };

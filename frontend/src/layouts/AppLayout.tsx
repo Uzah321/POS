@@ -6,9 +6,9 @@ import {
   Store, CreditCard, Menu, DollarSign, ClipboardList, UserCog,
   Cpu, BookOpen, FileText, CalendarCheck,
   ArrowRightLeft, ClipboardCheck, UserCheck, TrendingUp, Shield,
-  Zap, Database, Key, ChevronDown, Smartphone, Banknote, PieChart,
+  Zap, Database, Key, ChevronDown, Smartphone, Banknote, PieChart, Scale, Coins,
   Building2, GitCompare, Monitor, UtensilsCrossed, ChefHat, Tv2,
-  Factory, WifiOff, Tag, Undo2, Wheat, BadgeCheck, Utensils, ListChecks, CalendarDays, Keyboard, RotateCw
+  Factory, WifiOff, Tag, Undo2, Wheat, BadgeCheck, Utensils, ListChecks, CalendarDays, Keyboard, RotateCw, Award
 } from 'lucide-react';
 import KeyboardShortcuts, { type ShortcutDestination } from '../components/KeyboardShortcuts';
 import AddToDevice from '../components/AddToDevice';
@@ -82,6 +82,7 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
     ...(isSupermarket ? [{ to: '/cashier', label: 'Cashier Register',  icon: Monitor,      perm: 'create_sales' }] : []),
     { to: '/ecocash',   label: 'EcoCash',    icon: Smartphone, perm: 'create_sales' },
     { to: '/shift-end', label: 'Cashup',      icon: Banknote,  perm: 'create_sales' },
+    { to: '/currency-exchange', label: 'Exchange', icon: Coins, perm: 'convert_currency' },
     // Own top-level item (not inside the Reports group) so a role with
     // manage_day_end but not view_reports — e.g. manager — can still reach
     // it from the sidebar regardless of which POS screen their store uses.
@@ -111,6 +112,7 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
         { to: '/laybys',     label: 'Layby',         icon: BookOpen,  perm: 'create_sales' },
         { to: '/quotations', label: 'Quotations',    icon: FileText,  perm: 'create_sales' },
         { to: '/customers',  label: 'Customers',     icon: Users,     perm: 'view_customers' },
+        { to: '/loyalty',    label: 'Loyalty',       icon: Award,     perm: 'view_loyalty' },
       ],
     },
     {
@@ -136,6 +138,7 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
       icon: Banknote,
       items: [
         { to: '/financial-report', label: 'Financial Report', icon: PieChart,   perm: 'view_financial_reports' },
+        { to: '/balance-sheet',    label: 'Balance Sheet',    icon: Scale,      perm: 'view_financial_reports' },
         { to: '/ecocash',          label: 'EcoCash',          icon: Smartphone, perm: 'view_reports' },
         { to: '/cashflow',         label: 'Cashflow',         icon: Banknote,   perm: 'view_reports' },
         { to: '/salaries',         label: 'Salaries',         icon: Users,      perm: 'view_reports' },

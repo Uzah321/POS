@@ -2,136 +2,66 @@
 
 namespace App\Http\Controllers\Api;
 
+use App\Models\Currency;
 use App\Models\ShiftEnd;
-use App\Models\Sale;
+use App\Services\DayEnd\CashUpReport;
+use App\Support\CashByCurrency;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\DB;
 
+/**
+ * Cash-ups: a cashier closes their shift by counting the cash in their drawer,
+ * currency by currency, against what the system expects (CashUpReport). Each
+ * waits for approval by someone with approve_cash_ups. An approved or
+ * rejected cash-up is a closed record: it changes only by being reopened —
+ * by an approver, with a reason, which is kept — and then corrected.
+ */
 class ShiftEndController extends BaseApiController
 {
-    /** GET /shift-end/summary — cashier gets a live preview of their current shift */
+    public function __construct(private CashUpReport $report) {}
+
+    /** GET /shift-end/summary — the cashier's shift so far, and the cash expected in each currency. */
     public function summary(Request $request): \Illuminate\Http\JsonResponse
     {
-        $user = $request->user();
-
-        // Find last shift end to determine shift_start
-        $lastShift = ShiftEnd::where('user_id', $user->id)->latest()->first();
-        $shiftStart = $lastShift ? $lastShift->shift_end : now()->startOfDay();
-
-        $sales = Sale::where('user_id', $user->id)
-            ->revenueCounted()
-            ->where('completed_at', '>=', $shiftStart)
-            ->with('payments')
-            ->get();
-
-        $cashSales  = 0;
-        $cardSales  = 0;
-        $mobileSales = 0;
-        $otherSales = 0;
-
-        foreach ($sales as $sale) {
-            foreach ($sale->payments as $payment) {
-                match ($payment->method) {
-                    'cash'         => $cashSales  += $payment->amount,
-                    'card'         => $cardSales  += $payment->amount,
-                    'mobile_money' => $mobileSales += $payment->amount,
-                    default        => $otherSales += $payment->amount,
-                };
-            }
-        }
-
-        $refunds = $this->shiftRefunds($user->id, $shiftStart);
-
-        $salesList = $sales->map(fn($s) => [
-            'id'           => $s->id,
-            'reference'    => $s->reference ?? $s->receipt_number ?? '#' . $s->id,
-            'completed_at' => $s->completed_at,
-            'total'        => $s->total,
-            'items_count'  => $s->items_count ?? $s->items?->count() ?? 0,
-            'payments'     => $s->payments->map(fn($p) => ['method' => $p->method, 'amount' => $p->amount]),
-        ]);
-
-        return $this->success([
-            'shift_start'        => $shiftStart,
-            'total_sales'        => $sales->sum('total') - $refunds,
-            'total_refunds'      => $refunds,
-            'total_transactions' => $sales->count(),
-            'cash_sales'         => $cashSales,
-            'card_sales'         => $cardSales,
-            'mobile_money_sales' => $mobileSales,
-            'other_sales'        => $otherSales,
-            'expected_cash'      => $cashSales - $refunds,
-            'sales'              => $salesList,
-        ]);
+        return $this->success($this->report->figures($request->user()));
     }
 
-    /**
-     * What the cashier refunded since their shift started. A refund is paid
-     * out of the till in cash (as Day End assumes), so it comes off both the
-     * shift's sales and the cash expected in the drawer.
-     */
-    private function shiftRefunds(int $userId, $shiftStart): float
-    {
-        return (float) DB::table('refunds')
-            ->where('status', 'completed')
-            ->where('user_id', $userId)
-            ->where('completed_at', '>=', $shiftStart)
-            ->sum('amount');
-    }
-
-    /** POST /shift-end — cashier submits their shift end */
+    /** POST /shift-end — the cashier closes their shift with their count. */
     public function store(Request $request): \Illuminate\Http\JsonResponse
     {
         $user = $request->user();
 
         $data = $request->validate([
             'branch_id'     => 'nullable|exists:branches,id',
-            'declared_cash' => 'required|numeric|min:0',
+            // Cash counted in each currency (code => amount). Older tills send one total in USD instead.
+            'counts'        => 'nullable|array',
+            'counts.*'      => 'numeric|min:0|max:1000000000',
+            'declared_cash' => 'required_without:counts|nullable|numeric|min:0',
             'notes'         => 'nullable|string|max:1000',
         ]);
 
         // Fall back to the cashier's assigned branch
         $data['branch_id'] = $data['branch_id'] ?? $user->branch_id;
 
-        $lastShift  = ShiftEnd::where('user_id', $user->id)->latest()->first();
-        $shiftStart = $lastShift ? $lastShift->shift_end : now()->startOfDay();
-
-        $sales = Sale::where('user_id', $user->id)
-            ->revenueCounted()
-            ->where('completed_at', '>=', $shiftStart)
-            ->with('payments')
-            ->get();
-
-        $cashSales  = 0; $cardSales = 0; $mobileSales = 0; $otherSales = 0;
-        foreach ($sales as $sale) {
-            foreach ($sale->payments as $p) {
-                match ($p->method) {
-                    'cash'         => $cashSales  += $p->amount,
-                    'card'         => $cardSales  += $p->amount,
-                    'mobile_money' => $mobileSales += $p->amount,
-                    default        => $otherSales += $p->amount,
-                };
-            }
-        }
-
-        $refunds      = $this->shiftRefunds($user->id, $shiftStart);
-        $expectedCash = $cashSales - $refunds;
-        $variance     = $data['declared_cash'] - $expectedCash;
+        $counts = $this->counts($data['counts'] ?? null);
+        $shift  = $this->report->figures($user, $counts);
+        $start  = $this->report->shiftStart($user);
+        $declared = $counts !== null ? $shift['counted_cash'] : (float) $data['declared_cash'];
 
         $shiftEnd = ShiftEnd::create([
             'branch_id'          => $data['branch_id'],
             'user_id'            => $user->id,
-            'shift_start'        => $shiftStart,
+            'shift_start'        => $start,
             'shift_end'          => now(),
-            'total_sales'        => $sales->sum('total') - $refunds,
-            'cash_sales'         => $cashSales,
-            'card_sales'         => $cardSales,
-            'mobile_money_sales' => $mobileSales,
-            'other_sales'        => $otherSales,
-            'total_transactions' => $sales->count(),
-            'declared_cash'      => $data['declared_cash'],
-            'expected_cash'      => $expectedCash,
-            'variance'           => $variance,
+            'total_sales'        => $shift['total_sales'],
+            'cash_sales'         => $shift['cash_sales'],
+            'card_sales'         => $shift['card_sales'],
+            'mobile_money_sales' => $shift['mobile_money_sales'],
+            'other_sales'        => $shift['other_sales'],
+            'total_transactions' => $shift['total_transactions'],
+            'declared_cash'      => $declared,
+            'expected_cash'      => $shift['expected_cash'],
+            'variance'           => $declared - $shift['expected_cash'],
+            'currency_counts'    => $shift['cash_by_currency'],
             'notes'              => $data['notes'] ?? null,
             'status'             => 'pending',
         ]);
@@ -139,12 +69,12 @@ class ShiftEndController extends BaseApiController
         return $this->success($shiftEnd->load('user', 'branch'), 'Shift closed successfully', 201);
     }
 
-    /** GET /shift-end — list shift ends (admin/manager sees all, cashier sees own) */
+    /** GET /shift-end — list shift ends (approvers see all, a cashier their own) */
     public function index(Request $request): \Illuminate\Http\JsonResponse
     {
         $user  = $request->user();
-        $query = ShiftEnd::with('user:id,name,username', 'branch:id,name', 'approvedBy:id,name')
-            ->when(! $user->hasRole(['admin', 'manager']), fn($q) => $q->where('user_id', $user->id))
+        $query = ShiftEnd::with('user:id,name,username', 'branch:id,name', 'approvedBy:id,name', 'reopenedBy:id,name')
+            ->when(! $this->canManage($request), fn($q) => $q->where('user_id', $user->id))
             ->when($request->branch_id, fn($q) => $q->where('branch_id', $request->branch_id))
             ->when($request->date, fn($q) => $q->whereDate('shift_end', $request->date))
             ->when($request->date_from, fn($q) => $q->whereDate('shift_end', '>=', $request->date_from))
@@ -154,10 +84,17 @@ class ShiftEndController extends BaseApiController
         return $this->paginated($query->latest()->paginate($request->per_page ?? 100));
     }
 
-    /** True for admins/managers, who can see, approve, and manage every cashier's cash-up. */
+    /** Admins, managers and anyone given approve_cash_ups see, approve and manage every cashier's cash-up. */
     private function canManage(Request $request): bool
     {
-        return $request->user()->hasRole(['admin', 'manager']);
+        $user = $request->user();
+        return $user->hasRole(['admin', 'manager']) || $user->can('approve_cash_ups');
+    }
+
+    /** Approving, rejecting and reopening need approve_cash_ups (admins always have it). */
+    private function canApprove(Request $request): bool
+    {
+        return (bool) $request->user()->can('approve_cash_ups');
     }
 
     /** GET /shift-end/{shiftEnd} — single cash-up record */
@@ -166,66 +103,84 @@ class ShiftEndController extends BaseApiController
         if (! $this->canManage($request) && $shiftEnd->user_id !== $request->user()->id) {
             return $this->error('Cash-up not found.', 404);
         }
-        return $this->success($shiftEnd->load('user', 'branch', 'approvedBy'));
+        return $this->success($shiftEnd->load('user', 'branch', 'approvedBy', 'reopenedBy'));
     }
 
-    /** PUT /shift-end/{shiftEnd} — correct a still-pending cash-up (declared cash / notes) */
+    /** PUT /shift-end/{shiftEnd} — correct a still-pending cash-up (the count / notes) */
     public function update(Request $request, ShiftEnd $shiftEnd): \Illuminate\Http\JsonResponse
     {
-        $isManager = $this->canManage($request);
-        if (! $isManager && $shiftEnd->user_id !== $request->user()->id) {
+        if (! $this->canManage($request) && $shiftEnd->user_id !== $request->user()->id) {
             return $this->error('Cash-up not found.', 404);
         }
         if ($shiftEnd->status !== 'pending') {
-            return $this->error('Only a pending cash-up can be edited — this one has already been ' . $shiftEnd->status . '.', 422);
+            return $this->error('This cash-up has been ' . $shiftEnd->status . ' — it can only be changed by reopening it first.', 422);
         }
 
         $data = $request->validate([
+            'counts'        => 'nullable|array',
+            'counts.*'      => 'numeric|min:0|max:1000000000',
             'declared_cash' => 'sometimes|numeric|min:0',
             'notes'         => 'nullable|string|max:1000',
         ]);
 
-        if (array_key_exists('declared_cash', $data)) {
-            $data['variance'] = $data['declared_cash'] - (float) $shiftEnd->expected_cash;
+        $changes = array_intersect_key($data, array_flip(['notes']));
+        $counts = $this->counts($data['counts'] ?? null);
+        if ($counts !== null && $shiftEnd->currency_counts) {
+            // The same expected cash and rates as when it was submitted; only the count changes.
+            $kept = collect($shiftEnd->currency_counts)->keyBy('code');
+            $count = CashByCurrency::reconcile(
+                $kept->map(fn ($l) => $l + ['payment_rate' => $l['rate']])->all(),
+                $counts,
+                $kept->map(fn ($l) => (float) $l['rate'])->all(),
+            );
+            $changes += [
+                'currency_counts' => $count['lines'],
+                'declared_cash'   => $count['counted_base'],
+                'variance'        => $count['counted_base'] - (float) $shiftEnd->expected_cash,
+            ];
+        } elseif (array_key_exists('declared_cash', $data)) {
+            $changes += [
+                'declared_cash' => $data['declared_cash'],
+                'variance'      => $data['declared_cash'] - (float) $shiftEnd->expected_cash,
+            ];
         }
 
-        $shiftEnd->update($data);
+        $shiftEnd->update($changes);
         return $this->success($shiftEnd->load('user', 'branch'), 'Cash-up updated');
     }
 
     /** DELETE /shift-end/{shiftEnd} — remove a still-pending cash-up (e.g. submitted by mistake) */
     public function destroy(Request $request, ShiftEnd $shiftEnd): \Illuminate\Http\JsonResponse
     {
-        $isManager = $this->canManage($request);
-        if (! $isManager && $shiftEnd->user_id !== $request->user()->id) {
+        if (! $this->canManage($request) && $shiftEnd->user_id !== $request->user()->id) {
             return $this->error('Cash-up not found.', 404);
         }
-        if ($shiftEnd->status === 'approved') {
-            return $this->error('An approved cash-up is a closed financial record and cannot be deleted.', 422);
+        if ($shiftEnd->status !== 'pending') {
+            return $this->error('A ' . $shiftEnd->status . ' cash-up is a closed financial record and cannot be deleted.', 422);
         }
 
         $shiftEnd->delete();
         return $this->success(null, 'Cash-up deleted');
     }
 
-    /** PATCH /shift-end/{id}/approve — manager approves a shift end */
+    /** PATCH /shift-end/{id}/approve */
     public function approve(Request $request, ShiftEnd $shiftEnd): \Illuminate\Http\JsonResponse
     {
-        if (! $this->canManage($request)) {
-            return $this->error('Only an admin or manager can approve a cash-up.', 403);
+        if (! $this->canApprove($request)) {
+            return $this->error('Approving a cash-up needs the approve_cash_ups permission.', 403);
         }
         if ($shiftEnd->status !== 'pending') {
             return $this->error('This cash-up has already been ' . $shiftEnd->status . '.', 422);
         }
-        $shiftEnd->update(['status' => 'approved', 'approved_by' => $request->user()->id]);
+        $shiftEnd->update(['status' => 'approved', 'approved_by' => $request->user()->id, 'approved_at' => now()]);
         return $this->success($shiftEnd->load('user', 'approvedBy'), 'Shift approved');
     }
 
-    /** PATCH /shift-end/{id}/reject — manager rejects a shift end, cashier can then re-submit */
+    /** PATCH /shift-end/{id}/reject — the cashier can then submit again */
     public function reject(Request $request, ShiftEnd $shiftEnd): \Illuminate\Http\JsonResponse
     {
-        if (! $this->canManage($request)) {
-            return $this->error('Only an admin or manager can reject a cash-up.', 403);
+        if (! $this->canApprove($request)) {
+            return $this->error('Rejecting a cash-up needs the approve_cash_ups permission.', 403);
         }
         if ($shiftEnd->status !== 'pending') {
             return $this->error('This cash-up has already been ' . $shiftEnd->status . '.', 422);
@@ -236,8 +191,50 @@ class ShiftEndController extends BaseApiController
         $shiftEnd->update([
             'status'      => 'rejected',
             'approved_by' => $request->user()->id,
+            'approved_at' => now(),
             'notes'       => $data['notes'] ?? $shiftEnd->notes,
         ]);
         return $this->success($shiftEnd->load('user', 'approvedBy'), 'Shift rejected');
+    }
+
+    /**
+     * PATCH /shift-end/{id}/reopen — puts an approved or rejected cash-up back
+     * to pending so it can be corrected. Needs approve_cash_ups and a reason;
+     * who reopened it, when and why are kept (and in the audit log).
+     */
+    public function reopen(Request $request, ShiftEnd $shiftEnd): \Illuminate\Http\JsonResponse
+    {
+        if (! $this->canApprove($request)) {
+            return $this->error('Reopening a cash-up needs the approve_cash_ups permission.', 403);
+        }
+        if ($shiftEnd->status === 'pending') {
+            return $this->error('This cash-up is already open for changes.', 422);
+        }
+
+        $data = $request->validate(['reason' => 'required|string|max:1000'], ['reason.required' => 'Say why this cash-up is being reopened.']);
+
+        $shiftEnd->update([
+            'status'        => 'pending',
+            'approved_by'   => null,
+            'approved_at'   => null,
+            'reopened_by'   => $request->user()->id,
+            'reopened_at'   => now(),
+            'reopen_reason' => $data['reason'],
+        ]);
+        return $this->success($shiftEnd->load('user', 'reopenedBy'), 'Cash-up reopened');
+    }
+
+    /** The counts as currency code => amount, only for currencies the shop has; null when none were sent. */
+    private function counts(?array $counts): ?array
+    {
+        if ($counts === null) {
+            return null;
+        }
+        $known = Currency::pluck('code')->all();
+
+        return collect($counts)
+            ->mapWithKeys(fn ($amount, $code) => [strtoupper((string) $code) => (float) $amount])
+            ->only($known)
+            ->all();
     }
 }

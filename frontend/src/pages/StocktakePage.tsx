@@ -24,6 +24,15 @@ const itemSku = (it: any): string => it.product?.sku ?? it.ingredient?.sku ?? ''
 const itemCategory = (it: any): string => it.product?.category?.name ?? '';
 const itemUnit = (it: any): string => it.product?.unit?.abbreviation ?? it.ingredient?.unit?.abbreviation ?? it.ingredient?.stock_unit ?? '';
 const isIngredientItem = (it: any): boolean => !it.product_id && !!it.ingredient_id;
+/** A CSV field, quoted, with any quote inside doubled. */
+const csvField = (v: unknown): string => `"${String(v ?? '').replace(/"/g, '""')}"`;
+/** Text safe to put into the printed HTML sheet. */
+const html = (v: unknown): string => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c] as string));
+const signedQty = (v: unknown): string => {
+  if (v === null || v === undefined || v === '') return '-';
+  const n = parseFloat(String(v));
+  return (n > 0 ? '+' : '') + n;
+};
 
 export default function StocktakePage() {
   const { user } = useAuthStore();
@@ -35,7 +44,11 @@ export default function StocktakePage() {
   const [stockSheetModalOpen, setStockSheetModalOpen] = useState(false);
   const [includeQtyInSheet, setIncludeQtyInSheet] = useState(true);
   const [downloadingSheet, setDownloadingSheet] = useState(false);
-  const [downloadingRowId, setDownloadingRowId] = useState<number | null>(null);
+  // A stocktake's count sheet: with quantities (expected, counted, variance) or
+  // without — items only, with a blank column to write the count in (a blind count).
+  const [countSheetFor, setCountSheetFor] = useState<{ id: number; reference?: string; detail?: unknown } | null>(null);
+  const [countSheetWithQty, setCountSheetWithQty] = useState(true);
+  const [preparingSheet, setPreparingSheet] = useState<'pdf' | 'csv' | 'print' | null>(null);
   const [newCountModalOpen, setNewCountModalOpen] = useState(false);
   const [newCountBranchId, setNewCountBranchId] = useState('');
 
@@ -184,39 +197,33 @@ export default function StocktakePage() {
   const countedCount = stocktakeDetail?.items?.filter((it: any) => isEntered(it)).length ?? 0;
   const variances = stocktakeDetail?.items?.filter((it: any) => isEntered(it) && (getVariance(it) ?? 0) !== 0) ?? [];
 
-  const downloadCsvForStocktake = (st: any) => {
+  const downloadCsvForStocktake = (st: any, withQty: boolean) => {
     const ref = st.reference ?? 'stocktake';
     const date = new Date().toLocaleDateString();
     const rows = st.items ?? [];
 
     const csvLines = [
-      `Stocktake Count Sheet`,
+      `Stocktake Count Sheet${withQty ? '' : ' (blind count)'}`,
       `Reference: ${ref}`,
       `Date: ${date}`,
       `Branch: ${st.branch?.name ?? '-'}`,
       `Status: ${(st.status ?? '').replace('_', ' ')}`,
       ``,
-      `Item,SKU,Category,Type,Unit,Expected Qty,Counted Qty,Variance,Notes`,
-      ...rows.map((it: any) =>
-        [
-          `"${itemName(it)}"`,
-          `"${itemSku(it)}"`,
-          `"${itemCategory(it)}"`,
-          isIngredientItem(it) ? 'Ingredient' : 'Product',
-          `"${itemUnit(it)}"`,
-          it.expected_qty ?? '',
-          it.counted_qty ?? '',
-          it.variance ?? '',
-          '',   // Notes
-        ].join(',')
-      ),
+      withQty
+        ? `Item,SKU,Category,Type,Unit,Expected Qty,Counted Qty,Variance,Notes`
+        : `#,Item,SKU,Category,Type,Unit,Counted Qty,Notes`,
+      ...rows.map((it: any, i: number) => (withQty
+        ? [csvField(itemName(it)), csvField(itemSku(it)), csvField(itemCategory(it)), isIngredientItem(it) ? 'Ingredient' : 'Product', csvField(itemUnit(it)),
+            it.expected_qty ?? '', it.counted_qty ?? '', it.variance ?? '', '']
+        : [i + 1, csvField(itemName(it)), csvField(itemSku(it)), csvField(itemCategory(it)), isIngredientItem(it) ? 'Ingredient' : 'Product', csvField(itemUnit(it)), '', '']
+      ).join(',')),
     ];
-    const csvContent = csvLines.join('\n');
-    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+    // A BOM so Excel opens names with accents (or "—") correctly.
+    const blob = new Blob(['﻿' + csvLines.join('\r\n')], { type: 'text/csv;charset=utf-8;' });
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
     link.href = url;
-    link.download = `count-sheet-${ref}-${date.replace(/\//g, '-')}.csv`;
+    link.download = `count-sheet-${ref}-${withQty ? 'with-qty' : 'no-qty'}-${date.replace(/\//g, '-')}.csv`;
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
@@ -224,12 +231,7 @@ export default function StocktakePage() {
     toast.success('Count sheet downloaded');
   };
 
-  const downloadCountSheet = () => {
-    if (!stocktakeDetail) return;
-    downloadCsvForStocktake(stocktakeDetail);
-  };
-
-  const downloadPdfForStocktake = (st: any) => {
+  const downloadPdfForStocktake = (st: any, withQty: boolean) => {
     const ref = st.reference ?? 'stocktake';
     const rows: any[] = st.items ?? [];
     const companyName = storeSettings?.company_name || 'Core POS';
@@ -240,36 +242,44 @@ export default function StocktakePage() {
     const doc = new jsPDF({ orientation: 'portrait', unit: 'pt', format: 'a4' });
     const pageWidth = doc.internal.pageSize.getWidth();
     const margin = 40;
+    const VARIANCE_COL = 6;
 
     autoTable(doc, {
-      head: [['Item', 'SKU', 'Type', 'Unit', 'Expected', 'Counted', 'Variance']],
-      body: rows.map((it: any) => [
-        itemName(it),
-        itemSku(it),
-        isIngredientItem(it) ? 'Ingredient' : 'Product',
-        itemUnit(it),
-        it.expected_qty ?? '',
-        it.counted_qty ?? '-',
-        it.variance !== null && it.variance !== undefined ? (it.variance > 0 ? '+' : '') + it.variance : '-',
-      ]),
+      head: withQty
+        ? [['Item', 'SKU', 'Type', 'Unit', 'Expected', 'Counted', 'Variance']]
+        : [['#', 'Item', 'SKU', 'Type', 'Unit', 'Counted Qty', 'Notes']],
+      body: rows.map((it: any, i: number) => (withQty
+        ? [itemName(it), itemSku(it), isIngredientItem(it) ? 'Ingredient' : 'Product', itemUnit(it), it.expected_qty ?? '', it.counted_qty ?? '-', signedQty(it.variance)]
+        // Blind count: nothing that gives the system's quantity away — a blank to write the count in.
+        : [String(i + 1), itemName(it), itemSku(it), isIngredientItem(it) ? 'Ingredient' : 'Product', itemUnit(it), '', ''])),
       startY: 108,
       margin: { left: margin, right: margin, bottom: 50 },
       theme: 'grid',
       styles: { font: 'helvetica', fontSize: 9, cellPadding: 6, lineColor: [225, 228, 232], lineWidth: 0.5 },
       headStyles: { fillColor: [30, 41, 59], textColor: 255, fontStyle: 'bold', halign: 'left' },
       alternateRowStyles: { fillColor: [248, 250, 252] },
-      columnStyles: {
-        0: { cellWidth: 'auto' },
-        1: { cellWidth: 90, font: 'courier', fontSize: 8 },
-        2: { cellWidth: 55 },
-        3: { cellWidth: 45, halign: 'center' },
-        4: { cellWidth: 65, halign: 'right' },
-        5: { cellWidth: 65, halign: 'right' },
-        6: { cellWidth: 65, halign: 'right', fontStyle: 'bold' },
-      },
+      columnStyles: withQty
+        ? {
+            0: { cellWidth: 'auto' },
+            1: { cellWidth: 90, font: 'courier', fontSize: 8 },
+            2: { cellWidth: 55 },
+            3: { cellWidth: 45, halign: 'center' },
+            4: { cellWidth: 65, halign: 'right' },
+            5: { cellWidth: 65, halign: 'right' },
+            6: { cellWidth: 65, halign: 'right', fontStyle: 'bold' },
+          }
+        : {
+            0: { cellWidth: 28, halign: 'right', textColor: [148, 163, 184] },
+            1: { cellWidth: 'auto' },
+            2: { cellWidth: 85, font: 'courier', fontSize: 8 },
+            3: { cellWidth: 55 },
+            4: { cellWidth: 40, halign: 'center' },
+            5: { cellWidth: 75 },
+            6: { cellWidth: 80 },
+          },
       didParseCell: (data) => {
         // Highlight rows with a non-zero variance so discrepancies stand out on paper too.
-        if (data.section === 'body' && data.column.index === 6) {
+        if (withQty && data.section === 'body' && data.column.index === VARIANCE_COL) {
           const raw = rows[data.row.index]?.variance;
           if (raw !== null && raw !== undefined && parseFloat(raw) !== 0) {
             data.cell.styles.textColor = parseFloat(raw) < 0 ? [220, 38, 38] : [5, 150, 105];
@@ -286,7 +296,7 @@ export default function StocktakePage() {
         doc.setFont('helvetica', 'normal');
         doc.setFontSize(10);
         doc.setTextColor(203, 213, 225);
-        doc.text(`Stocktake Count Sheet  ·  ${ref}  ·  ${(st.status ?? '').replace('_', ' ')}${st.branch?.name ? `  ·  ${st.branch.name}` : ''}`, margin, 50);
+        doc.text(`Stocktake Count Sheet${withQty ? '' : ' (blind count)'}  ·  ${ref}  ·  ${(st.status ?? '').replace('_', ' ')}${st.branch?.name ? `  ·  ${st.branch.name}` : ''}`, margin, 50);
 
         doc.setFontSize(9);
         doc.text(`Generated: ${dateStr} ${timeStr}`, pageWidth - margin, 32, { align: 'right' });
@@ -304,21 +314,30 @@ export default function StocktakePage() {
       },
     });
 
-    doc.save(`count-sheet-${ref}-${generatedAt.toISOString().slice(0, 10)}.pdf`);
+    doc.save(`count-sheet-${ref}-${withQty ? 'with-qty' : 'no-qty'}-${generatedAt.toISOString().slice(0, 10)}.pdf`);
     toast.success('Count sheet downloaded');
   };
 
-  const downloadCountSheetById = async (st: any) => {
-    setDownloadingRowId(st.id);
+  /** Makes the chosen count sheet — the stocktake's lines are fetched first when only its list row is to hand. */
+  const runCountSheet = async (kind: 'pdf' | 'csv' | 'print') => {
+    if (!countSheetFor) return;
+    // The print window has to open straight from the click, before any wait,
+    // or the browser blocks it as a pop-up.
+    const win = kind === 'print' ? window.open('', '_blank') : null;
+    if (kind === 'print' && !win) { toast.error('Pop-up blocked. Allow pop-ups and try again.'); return; }
+    setPreparingSheet(kind);
     try {
-      const res = await api.get(`/stocktakes/${st.id}`);
-      const d = res.data?.data;
-      if (!d) throw new Error('not found');
-      downloadPdfForStocktake(d);
+      const st = countSheetFor.detail ?? (await api.get(`/stocktakes/${countSheetFor.id}`)).data?.data;
+      if (!st) throw new Error('not found');
+      if (kind === 'pdf') downloadPdfForStocktake(st, countSheetWithQty);
+      else if (kind === 'csv') downloadCsvForStocktake(st, countSheetWithQty);
+      else printCountSheet(st, countSheetWithQty, win as Window);
+      setCountSheetFor(null);
     } catch {
-      toast.error('Failed to download count sheet');
+      win?.close();
+      toast.error('Could not prepare the count sheet — check the connection');
     } finally {
-      setDownloadingRowId(null);
+      setPreparingSheet(null);
     }
   };
 
@@ -478,48 +497,53 @@ export default function StocktakePage() {
     }
   };
 
-  const printCountSheet = () => {
-    if (!stocktakeDetail) return;
-    const ref = stocktakeDetail.reference ?? selected?.reference ?? 'stocktake';
+  const printCountSheet = (st: any, withQty: boolean, win: Window) => {
+    const ref = st.reference ?? 'stocktake';
     const date = new Date().toLocaleDateString();
-    const rows: any[] = stocktakeDetail.items ?? [];
-    // A line already counted (saved counted_qty) shows its real counted/variance
-    // values instead of a blank cell — this sheet doubles as both the blank
-    // walkthrough form (uncounted lines) and a printable results copy (counted
-    // ones), so a completed stocktake doesn't print as if nothing was counted.
+    const rows: any[] = st.items ?? [];
+    const cell = 'padding:6px 8px';
+    // With quantities, a line already counted (saved counted_qty) shows its
+    // real counted/variance values instead of a blank cell — the sheet doubles
+    // as the walkthrough form (uncounted lines) and a printable results copy
+    // (counted ones). Without, it is a blind count: no quantities at all, a
+    // blank for every count.
     const rowsHtml = rows.map((it: any, idx: number) => {
+      const lead = `
+        <td style="${cell}">${idx + 1}</td>
+        <td style="${cell}">${html(itemName(it))}</td>
+        <td style="${cell}">${html(itemSku(it))}</td>
+        <td style="${cell}">${html(itemCategory(it))}</td>
+        <td style="${cell}">${isIngredientItem(it) ? 'Ingredient' : 'Product'}</td>
+        <td style="${cell}">${html(itemUnit(it))}</td>`;
+      if (!withQty) {
+        return `<tr style="border-bottom:1px solid #e5e7eb">${lead}
+        <td style="${cell};min-width:90px">&nbsp;</td>
+        <td style="${cell};min-width:110px">&nbsp;</td></tr>`;
+      }
       const counted = it.counted_qty !== null && it.counted_qty !== undefined;
       const variance = it.variance !== null && it.variance !== undefined ? parseFloat(it.variance) : null;
-      const varianceLabel = variance !== null ? (variance > 0 ? '+' : '') + variance : '&nbsp;';
       const varianceColor = variance !== null && variance !== 0 ? (variance < 0 ? '#dc2626' : '#059669') : 'inherit';
-      return `
-      <tr style="border-bottom:1px solid #e5e7eb">
-        <td style="padding:6px 8px">${idx + 1}</td>
-        <td style="padding:6px 8px">${itemName(it)}</td>
-        <td style="padding:6px 8px">${itemSku(it)}</td>
-        <td style="padding:6px 8px">${itemCategory(it)}</td>
-        <td style="padding:6px 8px">${isIngredientItem(it) ? 'Ingredient' : 'Product'}</td>
-        <td style="padding:6px 8px">${itemUnit(it)}</td>
-        <td style="padding:6px 8px;text-align:center">${it.expected_qty ?? ''}</td>
-        <td style="padding:6px 8px;min-width:60px">${counted ? it.counted_qty : '&nbsp;'}</td>
-        <td style="padding:6px 8px;min-width:60px;font-weight:bold;color:${varianceColor}">${varianceLabel}</td>
-        <td style="padding:6px 8px;min-width:80px">&nbsp;</td>
-      </tr>`;
+      return `<tr style="border-bottom:1px solid #e5e7eb">${lead}
+        <td style="${cell};text-align:center">${html(it.expected_qty ?? '')}</td>
+        <td style="${cell};min-width:60px">${counted ? html(it.counted_qty) : '&nbsp;'}</td>
+        <td style="${cell};min-width:60px;font-weight:bold;color:${varianceColor}">${variance !== null ? signedQty(variance) : '&nbsp;'}</td>
+        <td style="${cell};min-width:80px">&nbsp;</td></tr>`;
     }).join('');
-    const html = `<!DOCTYPE html><html><head><title>Count Sheet - ${ref}</title>
+    const head = withQty
+      ? '<th>#</th><th>Item</th><th>SKU</th><th>Category</th><th>Type</th><th>Unit</th><th>Expected</th><th>Counted</th><th>Variance</th><th>Notes</th>'
+      : '<th>#</th><th>Item</th><th>SKU</th><th>Category</th><th>Type</th><th>Unit</th><th>Counted Qty</th><th>Notes</th>';
+    const page = `<!DOCTYPE html><html><head><title>Count Sheet - ${html(ref)}</title>
       <style>body{font-family:Arial,sans-serif;font-size:12px}table{width:100%;border-collapse:collapse}th{background:#f3f4f6;padding:6px 8px;text-align:left;border-bottom:2px solid #d1d5db}@media print{button{display:none}}</style>
       </head><body>
-      <h2 style="margin:0 0 4px">Stocktake Count Sheet</h2>
-      <p style="margin:0 0 12px;color:#6b7280">Ref: ${ref} &nbsp;|&nbsp; Date: ${date} &nbsp;|&nbsp; Branch: ${stocktakeDetail.branch?.name ?? '-'}</p>
+      <h2 style="margin:0 0 4px">Stocktake Count Sheet${withQty ? '' : ' (blind count)'}</h2>
+      <p style="margin:0 0 12px;color:#6b7280">Ref: ${html(ref)} &nbsp;|&nbsp; Date: ${date} &nbsp;|&nbsp; Branch: ${html(st.branch?.name ?? '-')}</p>
       <table>
-        <thead><tr><th>#</th><th>Item</th><th>SKU</th><th>Category</th><th>Type</th><th>Unit</th><th>Expected</th><th>Counted</th><th>Variance</th><th>Notes</th></tr></thead>
+        <thead><tr>${head}</tr></thead>
         <tbody>${rowsHtml}</tbody>
       </table>
-      <p style="margin-top:24px;font-size:11px;color:#9ca3af">Cashier signature: _________________________ &nbsp;&nbsp; Date: _____________</p>
+      <p style="margin-top:24px;font-size:11px;color:#9ca3af">Counted by: _________________________ &nbsp;&nbsp; Date: _____________</p>
       </body></html>`;
-    const win = window.open('', '_blank');
-    if (!win) { toast.error('Pop-up blocked. Allow pop-ups and try again.'); return; }
-    win.document.write(html);
+    win.document.write(page);
     win.document.close();
     win.focus();
     win.print();
@@ -572,12 +596,11 @@ export default function StocktakePage() {
                   <td className="px-4 py-3 text-xs text-gray-400">{new Date(st.created_at).toLocaleDateString()}</td>
                   <td className="px-4 py-3 text-right">
                     <button
-                      onClick={(e) => { e.stopPropagation(); downloadCountSheetById(st); }}
-                      disabled={downloadingRowId === st.id}
-                      title="Download count sheet as PDF"
-                      className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-semibold text-blue-700 bg-blue-50 hover:bg-blue-100 rounded-md border border-blue-200 transition-colors disabled:opacity-50"
+                      onClick={(e) => { e.stopPropagation(); setCountSheetFor({ id: st.id, reference: st.reference }); }}
+                      title="Download or print this count sheet"
+                      className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-semibold text-blue-700 bg-blue-50 hover:bg-blue-100 rounded-md border border-blue-200 transition-colors"
                     >
-                      <Download size={12} /> {downloadingRowId === st.id ? '...' : 'PDF'}
+                      <Download size={12} /> Count sheet
                     </button>
                   </td>
                 </tr>
@@ -653,6 +676,45 @@ export default function StocktakePage() {
         </div>
       )}
 
+      {/* A stocktake's count sheet — with or without quantities. Above the full-page detail view. */}
+      {countSheetFor && (
+        <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-[60] p-4">
+          <div className="bg-white rounded-lg shadow-2xl w-full max-w-sm p-6 space-y-4" role="dialog" aria-modal="true" aria-labelledby="count-sheet-title">
+            <div className="flex items-center justify-between">
+              <h2 id="count-sheet-title" className="font-bold text-gray-900">Count Sheet{countSheetFor.reference ? ` — ${countSheetFor.reference}` : ''}</h2>
+              <button onClick={() => setCountSheetFor(null)} aria-label="Close"><X size={18} className="text-gray-400" /></button>
+            </div>
+            <fieldset className="space-y-2">
+              <legend className="sr-only">Quantities on the sheet</legend>
+              {([
+                [true, 'With quantities', 'Each item’s expected (system) quantity, what was counted, and the variance.'],
+                [false, 'Without quantities', 'Items only, with a blank column to write the count in — for a blind count, so counters don’t see what the system expects.'],
+              ] as [boolean, string, string][]).map(([value, label, hint]) => (
+                <label key={label} className={`flex items-start gap-2.5 cursor-pointer rounded-md border px-3 py-2.5 ${countSheetWithQty === value ? 'border-blue-500 bg-blue-50' : 'border-gray-200 hover:border-gray-300'}`}>
+                  <input type="radio" name="count-sheet-qty" checked={countSheetWithQty === value} onChange={() => setCountSheetWithQty(value)} className="mt-0.5 w-4 h-4 accent-blue-600" />
+                  <span>
+                    <span className="block text-sm font-semibold text-gray-900">{label}</span>
+                    <span className="block text-xs text-gray-500 mt-0.5">{hint}</span>
+                  </span>
+                </label>
+              ))}
+            </fieldset>
+            <div className="grid grid-cols-3 gap-2">
+              {([['pdf', 'PDF'], ['csv', 'CSV'], ['print', 'Print']] as const).map(([kind, label]) => (
+                <button
+                  key={kind}
+                  onClick={() => runCountSheet(kind)}
+                  disabled={preparingSheet !== null}
+                  className={`flex items-center justify-center gap-1.5 py-2.5 rounded-md text-sm font-semibold disabled:opacity-50 ${kind === 'pdf' ? 'bg-blue-600 text-white hover:bg-blue-700' : 'border border-gray-200 text-gray-700 hover:bg-gray-50'}`}
+                >
+                  <Download size={14} /> {preparingSheet === kind ? '…' : label}
+                </button>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Stocktake Detail — full page for proper visibility while counting */}
       {selected && (
         <div className="fixed inset-0 bg-white z-50 flex flex-col">
@@ -663,22 +725,13 @@ export default function StocktakePage() {
             </div>
             <div className="flex items-center gap-2">
               {stocktakeDetail && (
-                <>
-                  <button
-                    onClick={downloadCountSheet}
-                    title="Download count sheet as CSV"
-                    className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-blue-700 bg-blue-50 hover:bg-blue-100 rounded-md border border-blue-200 transition-colors"
-                  >
-                    <Download size={13} /> CSV
-                  </button>
-                  <button
-                    onClick={printCountSheet}
-                    title="Print count sheet"
-                    className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-gray-700 bg-gray-50 hover:bg-gray-100 rounded-md border border-gray-200 transition-colors"
-                  >
-                    <Download size={13} /> Print
-                  </button>
-                </>
+                <button
+                  onClick={() => setCountSheetFor({ id: stocktakeDetail.id, reference: stocktakeDetail.reference, detail: stocktakeDetail })}
+                  title="Download or print this count sheet"
+                  className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-blue-700 bg-blue-50 hover:bg-blue-100 rounded-md border border-blue-200 transition-colors"
+                >
+                  <Download size={13} /> Count sheet
+                </button>
               )}
               <button onClick={() => setSelected(null)}><X size={20} className="text-gray-400" /></button>
             </div>

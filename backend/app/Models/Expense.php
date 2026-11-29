@@ -10,10 +10,11 @@ class Expense extends Model
 {
     protected $fillable = [
         'reference', 'branch_id', 'expense_category_id', 'user_id', 'approved_by',
-        'description', 'amount', 'expense_date', 'receipt_image', 'status',
+        'description', 'amount', 'expense_date', 'payment_method', 'notes', 'receipt_image', 'status',
     ];
 
-    protected $casts = ['expense_date' => 'date', 'amount' => 'decimal:2'];
+    // amount is in the base currency (USD), to 6 decimals like sales.
+    protected $casts = ['expense_date' => 'date:Y-m-d', 'amount' => 'decimal:6'];
 
     protected static function booted(): void
     {

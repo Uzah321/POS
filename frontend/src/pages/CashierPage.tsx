@@ -15,6 +15,8 @@ import { useScaleReading, getScaleReading, toKg, ensureScalesAutoConnected, useC
 import { db } from '../lib/db';
 import { offlineMutate } from '../lib/offlineMutation';
 import { SaleRefKeeper } from '../lib/saleRef';
+import LoyaltyCheckoutPanel, { type LoyaltyRedeem } from '../components/pos/LoyaltyCheckoutPanel';
+import { loyaltyEnabled, paidWithPoints } from '../lib/loyalty';
 import { effectiveTaxRate } from '../lib/taxSettings';
 import { useServerHealth, isLocalServer } from '../hooks/useServerHealth';
 import CashNotesPad from '../components/ui/CashNotesPad';
@@ -38,6 +40,8 @@ const PAY_METHODS = [
 
 type PayMethod = typeof PAY_METHODS[number]['value'];
 
+const NO_POINTS: LoyaltyRedeem = { points: 0, value: 0 };
+
 const TABLES = ['Walk-in', ...Array.from({ length: 20 }, (_, i) => `T-${i + 1}`)];
 
 export default function CashierPage() {
@@ -45,6 +49,8 @@ export default function CashierPage() {
   const [codeInput, setCodeInput]             = useState('');
   const [payMethod, setPayMethod]             = useState<PayMethod>('cash');
   const [cashTendered, setCashTendered]       = useState('');
+  // The customer's loyalty points paying part of this sale.
+  const [loyaltyRedeem, setLoyaltyRedeem]     = useState<LoyaltyRedeem>(NO_POINTS);
   const [currentTime, setCurrentTime]         = useState(new Date());
   const [showSearchModal, setShowSearchModal] = useState(false);
   const [showOpenTables, setShowOpenTables]   = useState(false);
@@ -383,7 +389,10 @@ export default function CashierPage() {
   const submittingRef = useRef(false);
 
   const saleMutation = useMutation({
-    mutationFn: (payload: object) => offlineMutate(() => salesApi.create(payload), 'sales', 'create', payload as Record<string, unknown>),
+    // A sale paid with points goes straight to the server — never queued, see paidWithPoints.
+    mutationFn: (payload: object) => paidWithPoints(payload)
+      ? salesApi.create(payload).then((data) => ({ data: data as typeof data | null, offline: false }))
+      : offlineMutate(() => salesApi.create(payload), 'sales', 'create', payload as Record<string, unknown>),
     onSuccess: (result, variables) => {
       // Saved, or queued with its name to send later: the next sale is a new one.
       saleRefs.done();
@@ -421,8 +430,8 @@ export default function CashierPage() {
           storeName, storeAddress, storePhone,
           cashier: user?.name ?? '', currency,
           paymentMethod: payMethod,
-          amountTendered: payMethod === 'cash' ? parseFloat(cashTendered) || totalDue : undefined,
-          change: payMethod === 'cash' ? Math.max(0, (parseFloat(cashTendered) || 0) - totalDue) : undefined,
+          amountTendered: payMethod === 'cash' ? parseFloat(cashTendered) || payDue : undefined,
+          change: payMethod === 'cash' ? Math.max(0, (parseFloat(cashTendered) || 0) - payDue) : undefined,
           itemsFallback: cart.items.map(i => ({ name: i.name, qty: i.quantity, price: shownPrice(i), total: i.price * i.quantity })),
           logo: companyLogo(storeSettings),
           vatNumber: storeSettings?.company_vat_number,
@@ -444,12 +453,13 @@ export default function CashierPage() {
       broadcastCart({
         type: 'thankyou', storeName, currency,
         total: cart.total(),
-        change: payMethod === 'cash' ? Math.max(0, (parseFloat(cashTendered) || 0) - totalDue) : undefined,
+        change: payMethod === 'cash' ? Math.max(0, (parseFloat(cashTendered) || 0) - payDue) : undefined,
       });
       setTimeout(() => broadcastCart({ type: 'idle', storeName, currency }), 4000);
 
       cart.clearCart();
       setCashTendered('');
+      setLoyaltyRedeem(NO_POINTS);
       qc.invalidateQueries({ queryKey: ['dashboard'] });
       qc.invalidateQueries({ queryKey: ['pos-products'] });
       qc.invalidateQueries({ queryKey: ['products'] });
@@ -526,7 +536,7 @@ export default function CashierPage() {
   const buildSalePayload = () => ({
     branch_id:      branchId, // the server takes the stock from this branch's own warehouse
     register_id:    registerId,
-    customer_id:    null,
+    customer_id:    cart.customerId ?? null,
     table_number:   cart.tableNumber !== 'Walk-in' ? cart.tableNumber : null,
     items: cart.items.map(i => ({
       product_id:         i.product_id,
@@ -537,14 +547,21 @@ export default function CashierPage() {
       discount_type:      null,
       discount_value:     0,
     })),
-    payments:       [{ method: payMethod, amount: cart.total() }],
+    // Points pay their part first (the server prices them); the chosen method pays the rest.
+    payments: [
+      ...(pointsUsd > 0 ? [{ method: 'loyalty_points', points: loyaltyRedeem.points, amount: pointsUsd }] : []),
+      ...(pointsUsd <= 0 || cart.total() - pointsUsd > 0.0000005 ? [{ method: payMethod, amount: Math.max(0, cart.total() - pointsUsd) }] : []),
+    ],
+    // The currency the till took the payment in, so cash is counted per currency at cash-up.
+    currency_code: activeCurrency?.code ?? 'USD',
+    exchange_rate: activeCurrency?.exchange_rate ?? 1,
     discount_value: 0,
   });
 
   const handleProcessSale = () => {
     if (submittingRef.current || saleMutation.isPending) return; // already on its way
     if (cart.items.length === 0) return;
-    if (payMethod === 'cash' && (!cashTendered || parseFloat(cashTendered) < totalDue)) {
+    if (payMethod === 'cash' && payDue > 0 && (!cashTendered || parseFloat(cashTendered) < payDue)) {
       toast.error('Enter cash amount — must cover the total');
       tenderedRef.current?.focus();
       return;
@@ -594,7 +611,7 @@ export default function CashierPage() {
 
       if (e.key === 'F9') { e.preventDefault(); if (!saleMutation.isPending) handleProcessSale(); }
       if (e.key === 'F8') { e.preventDefault(); if (!holdMutation.isPending) handleHoldOrder(); }
-      if (e.key === 'F5') { e.preventDefault(); cart.clearCart(); setCashTendered(''); setTimeout(() => codeRef.current?.focus(), 40); }
+      if (e.key === 'F5') { e.preventDefault(); cart.clearCart(); setCashTendered(''); setLoyaltyRedeem(NO_POINTS); setTimeout(() => codeRef.current?.focus(), 40); }
       if (e.key === 'F1') { e.preventDefault(); setPayMethod('cash'); }
       if (e.key === 'F2') { e.preventDefault(); setPayMethod('card'); }
       if (e.key === 'F3') { e.preventDefault(); setPayMethod('mobile_money'); }
@@ -638,10 +655,14 @@ export default function CashierPage() {
   const total      = cart.total();
   const exchangeRate = activeCurrency?.exchange_rate ?? 1;
   const totalDue   = Math.round(total * exchangeRate * 100) / 100;
+  // Loyalty points paid with come off first; the payment method pays what's left (payDue).
+  const loyaltyOn  = loyaltyEnabled(storeSettings);
+  const pointsUsd  = loyaltyOn && cart.customerId ? loyaltyRedeem.value : 0;
+  const payDue     = pointsUsd > 0 ? Math.max(0, Math.round((total - pointsUsd) * exchangeRate * 100) / 100) : totalDue;
   const tendered   = parseFloat(cashTendered) || 0;
-  const change     = payMethod === 'cash' && tendered > totalDue ? tendered - totalDue : 0;
+  const change     = payMethod === 'cash' && tendered > payDue ? tendered - payDue : 0;
   const canProcess = cart.items.length > 0 && !saleMutation.isPending &&
-    (payMethod !== 'cash' || tendered >= totalDue);
+    (payMethod !== 'cash' || payDue <= 0 || tendered >= payDue);
   const fmtActive  = (n: number) => `${activeCurrency?.symbol ?? '$'}${(Number.isFinite(n) ? n : 0).toFixed(2)}`;
 
   const fmtTime = (d: Date) => d.toLocaleTimeString('en-ZA', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
@@ -974,10 +995,27 @@ export default function CashierPage() {
           <div className="rounded-2xl shadow-lg shadow-blue-200 px-6 py-5 flex items-center justify-between flex-shrink-0" style={{ background: 'linear-gradient(135deg, #0b1f44 0%, #173463 55%, #2f6df6 130%)' }}>
             <div>
               <span className="text-white/70 font-semibold text-sm tracking-wide uppercase">Amount due</span>
-              <p className="text-white font-bold text-4xl tabular-nums font-mono mt-1">{formatCurrency(total)}</p>
+              <p className="text-white font-bold text-4xl tabular-nums font-mono mt-1">{formatCurrency(Math.max(0, total - pointsUsd))}</p>
+              {pointsUsd > 0 && <p className="text-white/80 text-sm font-semibold mt-0.5">{formatCurrency(total)} less {loyaltyRedeem.points.toLocaleString()} points</p>}
             </div>
             <ShoppingBag size={40} className="text-white/25 flex-shrink-0" />
           </div>
+
+          {loyaltyOn && (
+            <div className="bg-white rounded-2xl border border-gray-100 shadow-sm p-2 flex-shrink-0">
+              <LoyaltyCheckoutPanel
+                total={total}
+                branchId={user?.branch?.id ?? null}
+                customerId={cart.customerId}
+                customerName={cart.customerName}
+                onCustomer={(id, name) => cart.setCustomer(id, name)}
+                redeem={loyaltyRedeem}
+                onRedeem={setLoyaltyRedeem}
+                format={formatCurrency}
+                tone="gray"
+              />
+            </div>
+          )}
 
           {/* Payment method card */}
           <div className="bg-white rounded-2xl border border-gray-100 shadow-sm p-4 flex-shrink-0">
@@ -1008,7 +1046,7 @@ export default function CashierPage() {
                   onConfirm={handleProcessSale}
                   label="Cash Tendered"
                   currencyCode={activeCurrency?.code ?? 'USD'}
-                  totalDue={totalDue}
+                  totalDue={payDue}
                   size="large"
                   change={change}
                   formatAmount={fmtActive}
@@ -1037,14 +1075,14 @@ export default function CashierPage() {
                   ? <span className="flex items-center justify-center gap-2">
                       <Loader2 size={20} className="animate-spin" /> Processing...
                     </span>
-                  : <span>F9 -- Complete Sale {formatCurrency(total)}</span>
+                  : <span>F9 -- Complete Sale {formatCurrency(Math.max(0, total - pointsUsd))}</span>
                 }
               </button>
             )}
 
             <div className="grid grid-cols-2 gap-3">
               <button type="button"
-                onClick={() => { cart.clearCart(); setCashTendered(''); setTimeout(() => codeRef.current?.focus(), 40); }}
+                onClick={() => { cart.clearCart(); setCashTendered(''); setLoyaltyRedeem(NO_POINTS); setTimeout(() => codeRef.current?.focus(), 40); }}
                 disabled={cart.items.length === 0}
                 className="py-4 rounded-xl border-2 border-red-200 text-red-500 hover:bg-red-50 font-semibold text-sm uppercase disabled:opacity-30 transition-colors touch-manipulation">
                 F5 Clear

@@ -7,13 +7,14 @@ use App\Models\SaleItem;
 use App\Models\SalePayment;
 use App\Models\Stock;
 use App\Models\IngredientStock;
+use App\Models\Currency;
 use App\Models\Customer;
-use App\Models\LoyaltyTransaction;
 use App\Models\CustomerCreditTransaction;
 use App\Models\HeldSale;
 use App\Models\EndOfDay;
 use App\Models\RestaurantTable;
 use App\Models\ShiftEnd;
+use App\Services\Loyalty\LoyaltyService;
 use App\Services\Zimra\FiscalSubmissionService;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Http\Request;
@@ -157,6 +158,8 @@ class SaleController extends BaseApiController
             'payments.*.method'  => 'required|in:cash,card,mobile_money,bank_transfer,loyalty_points,credit,other',
             'payments.*.amount'  => 'required|numeric|min:0',
             'payments.*.reference' => 'nullable|string',
+            // A loyalty_points payment says how many points; the server prices them.
+            'payments.*.points'  => 'nullable|integer|min:1',
             'discount_type'  => 'nullable|in:fixed,percent',
             'discount_value' => 'nullable|numeric|min:0',
             'coupon_code'    => 'nullable|string',
@@ -173,6 +176,9 @@ class SaleController extends BaseApiController
             'is_offline'     => 'boolean',
             // The till's own name for this sale, the same on every resend.
             'client_ref'     => 'nullable|string|max:64',
+            // The currency the till took the payment in and its rate (units per 1 USD).
+            'currency_code'  => 'nullable|string|max:10',
+            'exchange_rate'  => 'nullable|numeric|gt:0',
         ]);
 
         // A resend of a sale that's already saved — its first reply was lost
@@ -241,7 +247,9 @@ class SaleController extends BaseApiController
             // prices above) — it's not added on top, since it's already inside subtotal.
             $total      = $subtotal - $totalDiscount;
             $isOpenTab  = ($data['status'] ?? null) === 'open';
-            $payments   = $data['payments'] ?? [];
+            [$payments, $redeemPoints] = $isOpenTab
+                ? [$data['payments'] ?? [], 0]
+                : $this->priceLoyaltyPayment($data['payments'] ?? [], $data['customer_id'] ?? null, $total, (int) $data['branch_id'], $request);
             $amountPaid = $isOpenTab ? 0 : collect($payments)->sum('amount');
             $changeDue  = $isOpenTab ? 0 : max(0, $amountPaid - $total);
 
@@ -272,6 +280,8 @@ class SaleController extends BaseApiController
                 'order_type'      => $data['order_type'] ?? null,
                 'is_offline'      => $data['is_offline'] ?? false,
                 'client_ref'      => $clientRef,
+                'currency_code'   => $this->tillCurrency($request)['code'] ?? Currency::BASE,
+                'exchange_rate'   => $this->tillCurrency($request)['rate'] ?? 1,
                 'completed_at'    => $isOpenTab ? null : now(),
                 // Only sales containing a "Made on Order" product go to the kitchen/queue displays.
                 'kds_status'      => collect($data['items'])->contains(
@@ -282,30 +292,14 @@ class SaleController extends BaseApiController
             $this->createLineItemsAndDeductStock($sale, $lineItems, $productsById, $data['warehouse_id']);
 
             // Record payments — none yet for an open tab, settled later via closeTab().
-            foreach ($payments as $payment) {
-                SalePayment::create([
-                    'sale_id'   => $sale->id,
-                    'method'    => $payment['method'],
-                    'amount'    => $payment['amount'],
-                    'reference' => $payment['reference'] ?? null,
-                ]);
-            }
+            $this->recordPayments($sale, $payments, $this->tillCurrency($request));
 
-            // Handle loyalty points — only once a sale is actually paid; an open
-            // tab awards points when it's closed instead (see closeTab()).
-            if (! $isOpenTab && $sale->customer_id) {
-                $customer = Customer::find($sale->customer_id);
-                $points   = (int) ($total / 10); // 1 point per R10 spent
-                if ($points > 0) {
-                    $customer->increment('loyalty_points', $points);
-                    LoyaltyTransaction::create([
-                        'customer_id'  => $customer->id,
-                        'sale_id'      => $sale->id,
-                        'type'         => 'earned',
-                        'points'       => $points,
-                        'balance_after'=> $customer->fresh()->loyalty_points,
-                    ]);
-                }
+            // Loyalty — only once a sale is actually paid; an open tab's points
+            // are taken and earned when it's closed instead (see closeTab()).
+            // Inside this transaction, so points are only ever taken for a
+            // sale that's saved, and a sale's points are earned once.
+            if (! $isOpenTab) {
+                app(LoyaltyService::class)->processSale($sale, $redeemPoints, $request->user());
             }
 
             $this->bustDashboardCache($data['branch_id']);
@@ -359,6 +353,7 @@ class SaleController extends BaseApiController
 
         $payload = $sale->toArray();
         $payload['fiscal_receipt'] = app(FiscalSubmissionService::class)->summary($fiscalReceipt);
+        $payload['loyalty'] = app(LoyaltyService::class)->saleSummary($sale);
 
         // The first order after Day End opens the branch's fiscal days.
         defer(fn () => app(FiscalSubmissionService::class)->openDaysForBranch((int) $sale->branch_id));
@@ -416,26 +411,9 @@ class SaleController extends BaseApiController
                 }
             }
 
-            // Reverse any loyalty points this sale earned — otherwise a voided sale
-            // permanently leaves the customer with points for a purchase that never happened.
-            if ($sale->customer_id) {
-                $earned = LoyaltyTransaction::where('sale_id', $sale->id)->where('type', 'earned')->sum('points');
-                if ($earned > 0) {
-                    $customer = Customer::find($sale->customer_id);
-                    $reversal = min($earned, $customer->loyalty_points);
-                    if ($reversal > 0) {
-                        $customer->decrement('loyalty_points', $reversal);
-                        LoyaltyTransaction::create([
-                            'customer_id'   => $customer->id,
-                            'sale_id'       => $sale->id,
-                            'type'          => 'adjusted',
-                            'points'        => $reversal,
-                            'balance_after' => $customer->fresh()->loyalty_points,
-                            'note'          => 'Reversed — sale voided',
-                        ]);
-                    }
-                }
-            }
+            // A voided sale earns nothing and costs no points: what it earned
+            // comes back off the customer, and points it was paid with go back on.
+            $loyalty = app(LoyaltyService::class)->reverseForVoid($sale, $request->user());
 
             $sale->update([
                 'status'      => 'voided',
@@ -445,7 +423,7 @@ class SaleController extends BaseApiController
             ]);
             $this->bustDashboardCache($sale->branch_id);
 
-            return $this->success($sale->fresh(), 'Sale cancelled successfully');
+            return $this->success($sale->fresh()->toArray() + ['loyalty' => $loyalty], 'Sale cancelled successfully');
         });
     }
 
@@ -458,6 +436,7 @@ class SaleController extends BaseApiController
     {
         $payload = $sale->load('items.product', 'payments', 'customer', 'cashier', 'branch', 'table', 'waiter')->toArray();
         $payload['fiscal_receipt'] = app(FiscalSubmissionService::class)->summary($sale->goFiscalReceipt ?? $sale->fiscalReceipt);
+        $payload['loyalty'] = app(LoyaltyService::class)->saleSummary($sale);
 
         return $this->success($payload, 'Sale already recorded');
     }
@@ -467,6 +446,7 @@ class SaleController extends BaseApiController
         $payload = $sale->load('items.product', 'payments', 'customer', 'cashier', 'branch')->toArray();
         // A reprint carries the same verification code and QR as the original.
         $payload['fiscal_receipt'] = app(FiscalSubmissionService::class)->summary($sale->goFiscalReceipt ?? $sale->fiscalReceipt);
+        $payload['loyalty'] = app(LoyaltyService::class)->saleSummary($sale);
 
         return $this->success($payload);
     }
@@ -553,42 +533,42 @@ class SaleController extends BaseApiController
             'payments.*.method'    => 'required|in:cash,card,mobile_money,bank_transfer,loyalty_points,credit,other',
             'payments.*.amount'    => 'required|numeric|min:0',
             'payments.*.reference' => 'nullable|string',
+            'payments.*.points'    => 'nullable|integer|min:1',
+            // The customer picked at payment, for a tab opened without one.
+            'customer_id'          => 'nullable|exists:customers,id',
+            'currency_code'        => 'nullable|string|max:10',
+            'exchange_rate'        => 'nullable|numeric|gt:0',
         ]);
 
-        $result = DB::transaction(function () use ($data, $sale) {
-            $amountPaid = collect($data['payments'])->sum('amount');
-            $changeDue  = max(0, $amountPaid - (float) $sale->total);
-
-            foreach ($data['payments'] as $payment) {
-                SalePayment::create([
-                    'sale_id'   => $sale->id,
-                    'method'    => $payment['method'],
-                    'amount'    => $payment['amount'],
-                    'reference' => $payment['reference'] ?? null,
-                ]);
+        try {
+        $result = DB::transaction(function () use ($data, $sale, $request) {
+            // Locked and checked again: two presses of Close Tab at once used
+            // to both find the tab open and both take its payment.
+            $sale = Sale::whereKey($sale->id)->lockForUpdate()->firstOrFail();
+            if ($sale->status !== 'open') {
+                throw new \RuntimeException('This tab has already been closed.');
+            }
+            if (! empty($data['customer_id']) && ! $sale->customer_id) {
+                $sale->update(['customer_id' => $data['customer_id']]);
             }
 
+            [$payments, $redeemPoints] = $this->priceLoyaltyPayment($data['payments'], $sale->customer_id, (float) $sale->total, (int) $sale->branch_id, $request);
+            $amountPaid = collect($payments)->sum('amount');
+            $changeDue  = max(0, $amountPaid - (float) $sale->total);
+
+            $currency = $this->tillCurrency($request);
+            $this->recordPayments($sale, $payments, $currency);
+
             $sale->update([
+                'currency_code' => $currency['code'] ?? $sale->currency_code,
+                'exchange_rate' => $currency['rate'] ?? $sale->exchange_rate,
                 'status'       => 'completed',
                 'amount_paid'  => $amountPaid,
                 'change_due'   => $changeDue,
                 'completed_at' => now(),
             ]);
 
-            if ($sale->customer_id) {
-                $customer = Customer::find($sale->customer_id);
-                $points   = (int) ($sale->total / 10);
-                if ($points > 0) {
-                    $customer->increment('loyalty_points', $points);
-                    LoyaltyTransaction::create([
-                        'customer_id'  => $customer->id,
-                        'sale_id'      => $sale->id,
-                        'type'         => 'earned',
-                        'points'       => $points,
-                        'balance_after'=> $customer->fresh()->loyalty_points,
-                    ]);
-                }
-            }
+            app(LoyaltyService::class)->processSale($sale, $redeemPoints, $request->user());
 
             $this->bustDashboardCache($sale->branch_id);
             $sale->load('items.product', 'payments', 'customer', 'cashier', 'branch', 'table', 'waiter');
@@ -602,6 +582,9 @@ class SaleController extends BaseApiController
 
             return [$sale, $fiscalReceipt];
         });
+        } catch (\RuntimeException $e) {
+            return $this->error($e->getMessage(), 422);
+        }
 
         [$sale, $fiscalReceipt] = $result;
 
@@ -616,6 +599,7 @@ class SaleController extends BaseApiController
 
         $payload = $sale->toArray();
         $payload['fiscal_receipt'] = app(FiscalSubmissionService::class)->summary($fiscalReceipt);
+        $payload['loyalty'] = app(LoyaltyService::class)->saleSummary($sale);
 
         return $this->success($payload, 'Tab closed');
     }
@@ -689,6 +673,65 @@ class SaleController extends BaseApiController
      * warehouse id is invalid"), and on another branch it took the stock
      * out of the first branch's warehouse.
      */
+    /**
+     * The sale's payments with any paid in loyalty points priced by the
+     * server: the points asked for, checked against the programme's rules and
+     * the customer's balance, at the redemption value — whatever amount the
+     * till worked out. Returns [payments, points to redeem]. The points are
+     * taken in LoyaltyService::processSale(), inside the sale's transaction.
+     */
+    private function priceLoyaltyPayment(array $payments, ?int $customerId, float $total, int $branchId, Request $request): array
+    {
+        $loyalty = collect($payments)->where('method', 'loyalty_points');
+        if ($loyalty->isEmpty()) {
+            return [$payments, 0];
+        }
+        if ($loyalty->contains(fn ($p) => empty($p['points']))) {
+            throw new \RuntimeException('Say how many loyalty points pay for this sale.');
+        }
+
+        $points = (int) $loyalty->sum('points');
+        $value = app(LoyaltyService::class)->priceRedemption($customerId, $points, $total, $branchId, $request->user());
+        $others = collect($payments)->where('method', '!=', 'loyalty_points')->values()->all();
+
+        return [[...$others, ['method' => 'loyalty_points', 'amount' => $value, 'reference' => number_format($points) . ' points']], $points];
+    }
+
+    /**
+     * The currency the till took this sale in and its rate (units per 1 USD),
+     * or null when the till didn't say (an older app) or named one this shop
+     * doesn't have — then it isn't guessed.
+     *
+     * @return array{code: string, rate: float}|null
+     */
+    private function tillCurrency(Request $request): ?array
+    {
+        $code = strtoupper(trim((string) $request->input('currency_code', '')));
+        $currency = $code !== '' ? Currency::where('code', $code)->first() : null;
+        if (! $currency) {
+            return null;
+        }
+        $rate = $code === Currency::BASE ? 1.0 : (float) $request->input('exchange_rate');
+
+        return ['code' => $code, 'rate' => $rate > 0 ? $rate : (float) $currency->exchange_rate];
+    }
+
+    /** Each payment, with the currency the till took it in (loyalty points have none). */
+    private function recordPayments(Sale $sale, array $payments, ?array $currency = null): void
+    {
+        foreach ($payments as $payment) {
+            $inCurrency = $currency && $payment['method'] !== 'loyalty_points';
+            SalePayment::create([
+                'sale_id'   => $sale->id,
+                'method'    => $payment['method'],
+                'amount'    => $payment['amount'],
+                'currency_code' => $inCurrency ? $currency['code'] : null,
+                'exchange_rate' => $inCurrency ? $currency['rate'] : null,
+                'reference' => $payment['reference'] ?? null,
+            ]);
+        }
+    }
+
     private const NO_DISCOUNT = 'Only staff allowed to give discounts (Users & Roles: apply_discounts) can sell at a discount.';
 
     /** A sale or tab with a discount on any line, or on the whole sale, needs apply_discounts. */

@@ -230,6 +230,25 @@ info "Installing update command alias..."
 install -m 755 "${SITES[0]}/update.sh" /usr/local/bin/nexapos-update
 ok "Command available as: sudo nexapos-update"
 
+# Each site's Laravel scheduler, every minute: loyalty points expiring,
+# birthday bonuses and loyalty emails that couldn't go out straight away
+# (backend/routes/console.php). Written afresh for every site there is, so a
+# site added with add-site.sh is picked up on the next update.
+info "Installing the scheduler..."
+CRON_FILE=/etc/cron.d/nexapos-scheduler
+PHP_PATH="$(command -v "${PHP_BIN}" || echo /usr/bin/php)"
+{
+  echo "# Written by nexapos-update - each NexaPOS site's scheduler. Changes here are overwritten."
+  echo "SHELL=/bin/sh"
+  for artisan in /var/www/*/backend/artisan; do
+    [ -f "${artisan}" ] || continue
+    echo "* * * * * www-data cd $(dirname "${artisan}") && ${PHP_PATH} artisan schedule:run >> /dev/null 2>&1"
+  done
+} > "${CRON_FILE}.tmp"
+chmod 644 "${CRON_FILE}.tmp"
+mv "${CRON_FILE}.tmp" "${CRON_FILE}"
+ok "Scheduler installed: ${CRON_FILE}"
+
 if command -v supervisorctl >/dev/null 2>&1 && [ -f /etc/supervisor/conf.d/nexapos-worker.conf ]; then
   info "Restarting queue workers..."
   supervisorctl restart nexapos-worker:* >/dev/null || warn "Queue worker restart failed"

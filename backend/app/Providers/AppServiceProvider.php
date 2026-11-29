@@ -13,6 +13,7 @@ use App\Models\{
     Currency, ExpenseCategory, SupplierPayment, ShiftEnd, EndOfDay, Webhook,
     ScheduledReport, Setting, CashflowEntry, CustomerCreditTransaction, LoyaltyTransaction,
     EcocashTransaction, IngredientVendor, IngredientBranchSetting, IngredientStockAdjustment,
+    BalanceSheetItem, CurrencyExchange,
 };
 
 class AppServiceProvider extends ServiceProvider
@@ -59,6 +60,7 @@ class AppServiceProvider extends ServiceProvider
             Setting::class, CashflowEntry::class, CustomerCreditTransaction::class,
             LoyaltyTransaction::class, EcocashTransaction::class, IngredientVendor::class,
             IngredientBranchSetting::class, IngredientStockAdjustment::class,
+            BalanceSheetItem::class, CurrencyExchange::class,
         ];
         foreach ($models as $model) {
             $model::observe(AuditObserver::class);

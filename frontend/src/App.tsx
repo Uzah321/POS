@@ -26,6 +26,7 @@ const InventoryPage            = lazy(() => import('./pages/InventoryPage'));
 const PurchasesPage            = lazy(() => import('./pages/PurchasesPage'));
 const SuppliersPage            = lazy(() => import('./pages/SuppliersPage'));
 const CustomersPage            = lazy(() => import('./pages/CustomersPage'));
+const LoyaltyPage              = lazy(() => import('./pages/LoyaltyPage'));
 const ExpensesPage             = lazy(() => import('./pages/ExpensesPage'));
 const ReportsPage              = lazy(() => import('./pages/ReportsPage'));
 const UsersPage                = lazy(() => import('./pages/UsersPage'));
@@ -53,6 +54,8 @@ const BackupPage               = lazy(() => import('./pages/BackupPage'));
 const EcocashPage              = lazy(() => import('./pages/EcocashPage'));
 const CashflowPage             = lazy(() => import('./pages/CashflowPage'));
 const FinancialReportPage      = lazy(() => import('./pages/FinancialReportPage'));
+const BalanceSheetPage         = lazy(() => import('./pages/BalanceSheetPage'));
+const CurrencyExchangePage     = lazy(() => import('./pages/CurrencyExchangePage'));
 const SalariesPage             = lazy(() => import('./pages/SalariesPage'));
 const RentalsPage              = lazy(() => import('./pages/RentalsPage'));
 const StockReconciliationPage  = lazy(() => import('./pages/StockReconciliationPage'));
@@ -126,6 +129,7 @@ export default function App() {
               <Route path="/purchases" element={<RequirePermission perm="view_purchase_orders"><LayoutWrapper><PurchasesPage /></LayoutWrapper></RequirePermission>} />
               <Route path="/suppliers" element={<RequirePermission perm="view_suppliers"><LayoutWrapper><SuppliersPage /></LayoutWrapper></RequirePermission>} />
               <Route path="/customers" element={<RequirePermission perm="view_customers"><LayoutWrapper><CustomersPage /></LayoutWrapper></RequirePermission>} />
+              <Route path="/loyalty" element={<RequirePermission perm="view_loyalty"><LayoutWrapper><LoyaltyPage /></LayoutWrapper></RequirePermission>} />
               <Route path="/expenses" element={<RequirePermission perm="view_expenses"><LayoutWrapper><ExpensesPage /></LayoutWrapper></RequirePermission>} />
               <Route path="/reports" element={<RequirePermission perm="view_reports"><LayoutWrapper><ReportsPage /></LayoutWrapper></RequirePermission>} />
               <Route path="/users" element={<RequirePermission perm="manage_users"><LayoutWrapper><UsersPage /></LayoutWrapper></RequirePermission>} />
@@ -145,6 +149,8 @@ export default function App() {
               <Route path="/backups" element={<RequirePermission perm="manage_settings"><LayoutWrapper><BackupPage /></LayoutWrapper></RequirePermission>} />
               <Route path="/cashflow" element={<RequirePermission perm="view_reports"><LayoutWrapper><CashflowPage /></LayoutWrapper></RequirePermission>} />
               <Route path="/financial-report" element={<RequirePermission perm="view_financial_reports"><LayoutWrapper><FinancialReportPage /></LayoutWrapper></RequirePermission>} />
+              <Route path="/balance-sheet" element={<RequirePermission perm="view_financial_reports"><LayoutWrapper><BalanceSheetPage /></LayoutWrapper></RequirePermission>} />
+              <Route path="/currency-exchange" element={<RequirePermission perm="convert_currency"><LayoutWrapper><CurrencyExchangePage /></LayoutWrapper></RequirePermission>} />
               <Route path="/salaries" element={<RequirePermission perm="view_reports"><LayoutWrapper><SalariesPage /></LayoutWrapper></RequirePermission>} />
               <Route path="/rentals" element={<RequirePermission perm="view_reports"><LayoutWrapper><RentalsPage /></LayoutWrapper></RequirePermission>} />
               <Route path="/stock-reconciliation" element={<RequirePermission perm="view_inventory"><LayoutWrapper><StockReconciliationPage /></LayoutWrapper></RequirePermission>} />

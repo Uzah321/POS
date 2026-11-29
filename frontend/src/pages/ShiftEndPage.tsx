@@ -1,17 +1,20 @@
-﻿import { useState } from 'react';
+﻿import { useMemo, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { useForm } from 'react-hook-form';
 import api from '../lib/axios';
 import toast from 'react-hot-toast';
 import { offlineMutate } from '../lib/offlineMutation';
 import { db } from '../lib/db';
 import { useAuthStore } from '../stores/authStore';
 import { useCurrencyStore } from '../stores/currencyStore';
-import NumericKeypad from '../components/ui/NumericKeypad';
 import RowActionsMenu from '../components/ui/RowActionsMenu';
 import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
-import { Download, Trash2, Pencil, Check, X, Loader2 } from 'lucide-react';
+import { ArrowLeftRight, Download, Eye, Loader2, Pencil, RotateCcw, Trash2, X } from 'lucide-react';
+import { ConfirmCountDialog, CurrencyCount, ExchangeList, PaymentsByCurrency } from '../components/cash/CashByCurrency';
+import {
+  type Counts, type CurrencyLine, type ExchangeRow, type PaymentByCurrency, countsPayload, inCurrency, ratesNote, totals, withCounts,
+} from '../lib/cashByCurrency';
 
 interface SaleSummaryItem {
   id: number;
@@ -19,7 +22,8 @@ interface SaleSummaryItem {
   completed_at: string;
   total: number;
   items_count: number;
-  payments: { method: string; amount: number }[];
+  currency?: string | null;
+  payments: { method: string; amount: number; currency?: string | null }[];
 }
 
 interface ShiftSummary {
@@ -32,6 +36,10 @@ interface ShiftSummary {
   mobile_money_sales: number;
   other_sales: number;
   expected_cash: number;
+  cash_by_currency?: CurrencyLine[];
+  payments_by_currency?: PaymentByCurrency[];
+  exchanges?: ExchangeRow[];
+  unrecorded_currency_sales?: number;
   sales: SaleSummaryItem[];
 }
 
@@ -39,63 +47,61 @@ interface ShiftEndRecord {
   id: number;
   shift_end: string;
   shift_start: string;
-  total_sales: number;
+  total_sales: number | string;
   total_transactions: number;
-  declared_cash: number;
-  expected_cash: number;
-  variance: number;
+  declared_cash: number | string;
+  expected_cash: number | string;
+  variance: number | string;
   status: string;
   notes: string | null;
+  currency_counts?: CurrencyLine[] | null;
+  approved_at?: string | null;
+  approved_by?: { name: string } | number | null;
+  reopened_at?: string | null;
+  reopened_by?: { name: string } | number | null;
+  reopen_reason?: string | null;
   user?: { name: string; username: string };
   branch?: { name: string };
 }
 
-interface FormData {
-  declared_cash: string;
-  notes: string;
-}
+type ApiError = { response?: { data?: { message?: string; errors?: Record<string, string[]> } } };
+const errorText = (e: unknown, fallback: string) => {
+  const data = (e as ApiError)?.response?.data;
+  return Object.values(data?.errors ?? {})[0]?.[0] || data?.message || fallback;
+};
+const personName = (p: { name: string } | number | null | undefined) => (p && typeof p === 'object' ? p.name : null);
 
 const METHOD_LABEL: Record<string, string> = {
   cash: 'Cash',
   card: 'Card',
   mobile_money: 'Mobile Money',
+  bank_transfer: 'Bank transfer',
+  loyalty_points: 'Points',
 };
 
+/** The drawer as one USD line — for a summary worked out offline, or a cash-up from before currencies were counted. */
+function usdOnly(expected: number): CurrencyLine[] {
+  return [{ code: 'USD', symbol: '$', rate: 1, cash_in: expected, refunds_out: 0, exchanged_out: 0, exchanged_in: 0, expected, counted: null, variance: null, expected_base: expected, counted_base: null, variance_base: null }];
+}
+
 export default function ShiftEndPage() {
-  const { hasRole, user } = useAuthStore();
+  const { hasRole, hasPermission, user } = useAuthStore();
   const { format, currencies } = useCurrencyStore();
   const qc = useQueryClient();
   const [submitted, setSubmitted] = useState(false);
 
   const isCashier = hasRole('cashier');
-  const isManager = hasRole('admin') || hasRole('manager');
+  const canApprove = hasRole('admin') || hasPermission('approve_cash_ups');
+  const isManager = hasRole('admin') || hasRole('manager') || canApprove;
+  const canExchange = hasRole('admin') || hasPermission('convert_currency');
+  const baseSymbol = currencies.find((c) => c.code === 'USD')?.symbol ?? '$';
 
-  // Inline edit state — used by both the manager's "All Records" table and the
-  // cashier's own "My Previous Shifts" table, since a pending cash-up can be
-  // corrected from either place (server enforces ownership either way).
-  const [editingId, setEditingId] = useState<number | null>(null);
-  const [editForm, setEditForm] = useState<{ declared_cash: string; notes: string }>({ declared_cash: '', notes: '' });
-
-  // Per-currency cash declaration (one entry per active currency)
-  const activeCurrencies = currencies.filter((c) => c.is_active);
-  const [currencyCash, setCurrencyCash] = useState<Record<string, string>>({});
-
-  const { register, handleSubmit, watch, formState: { errors } } = useForm<FormData>({
-    defaultValues: { declared_cash: '', notes: '' },
-  });
-
-  const declaredCashValue = parseFloat(watch('declared_cash') || '0') || 0;
-
-  // Total declared cash converted to base currency from all currency entries
-  const totalDeclaredFromCurrencies = activeCurrencies.reduce((sum, c) => {
-    const amt = parseFloat(currencyCash[c.code] || '0') || 0;
-    return sum + (c.exchange_rate > 0 ? amt / c.exchange_rate : amt);
-  }, 0);
-
-  // If per-currency entries exist, use their total; otherwise fall back to single field
-  const effectiveDeclaredCash = activeCurrencies.length > 1
-    ? totalDeclaredFromCurrencies
-    : declaredCashValue;
+  const [counts, setCounts] = useState<Counts>({});
+  const [notes, setNotes] = useState('');
+  const [confirming, setConfirming] = useState(false);
+  const [viewing, setViewing] = useState<ShiftEndRecord | null>(null);
+  const [editing, setEditing] = useState<ShiftEndRecord | null>(null);
+  const [reopening, setReopening] = useState<ShiftEndRecord | null>(null);
 
   // Load shift summary (cashiers only)
   const { data: summary, isLoading: loadingSummary, refetch: refetchSummary } = useQuery({
@@ -154,6 +160,13 @@ export default function ShiftEndPage() {
     refetchInterval: 30000, // auto-refresh every 30s
   });
 
+  // The drawer, currency by currency, with what has been counted so far.
+  const drawer = useMemo(
+    () => withCounts(summary?.cash_by_currency?.length ? summary.cash_by_currency : usdOnly(Number(summary?.expected_cash ?? 0)), counts),
+    [summary, counts],
+  );
+  const drawerTotals = totals(drawer);
+
   // Load history
   const { data: historyData } = useQuery({
     queryKey: ['shift-history'],
@@ -162,65 +175,43 @@ export default function ShiftEndPage() {
 
   const history: ShiftEndRecord[] = Array.isArray(historyData)
     ? historyData
-    : (historyData as any)?.data ?? [];
+    : (historyData as { data?: ShiftEndRecord[] })?.data ?? [];
+
+  const refreshHistory = () => qc.invalidateQueries({ queryKey: ['shift-history'] });
 
   const submitMutation = useMutation({
-    mutationFn: (data: { declared_cash: number; notes: string }) => offlineMutate(() => api.post('/shift-end', data), 'shift_end', 'create', { _url: '/shift-end', _method: 'POST', ...data }),
+    mutationFn: (data: { counts: Record<string, number>; notes: string }) => offlineMutate(() => api.post('/shift-end', data), 'shift_end', 'create', { _url: '/shift-end', _method: 'POST', ...data }),
     onSuccess: (result) => {
       if (result.offline) toast.success('Shift end saved offline - will sync when server is back');
-      else { qc.invalidateQueries({ queryKey: ['shift-summary'] }); qc.invalidateQueries({ queryKey: ['shift-history'] }); qc.invalidateQueries({ queryKey: ['my-sales'] }); }
+      else { qc.invalidateQueries({ queryKey: ['shift-summary'] }); refreshHistory(); qc.invalidateQueries({ queryKey: ['my-sales'] }); }
+      setConfirming(false);
+      setCounts({});
+      setNotes('');
       setSubmitted(true);
     },
+    onError: (e) => toast.error(errorText(e, 'Failed to submit. Please try again.')),
   });
 
   const approveMutation = useMutation({
     mutationFn: (id: number) => offlineMutate(() => api.patch(`/shift-end/${id}/approve`), 'shift_end', 'approve', { _url: `/shift-end/${id}/approve`, _method: 'PATCH' }, id),
     onSuccess: (result) => {
       if (result.offline) toast.success('Approval saved offline - will sync when server is back');
-      else { toast.success('Cash-up approved'); qc.invalidateQueries({ queryKey: ['shift-history'] }); }
+      else { toast.success('Cash-up approved'); refreshHistory(); }
     },
-    onError: (e: any) => toast.error(e.response?.data?.message || 'Failed to approve'),
+    onError: (e) => toast.error(errorText(e, 'Failed to approve')),
   });
 
   const rejectMutation = useMutation({
     mutationFn: (id: number) => api.patch(`/shift-end/${id}/reject`),
-    onSuccess: () => { toast.success('Cash-up rejected'); qc.invalidateQueries({ queryKey: ['shift-history'] }); },
-    onError: (e: any) => toast.error(e.response?.data?.message || 'Failed to reject'),
+    onSuccess: () => { toast.success('Cash-up rejected'); refreshHistory(); },
+    onError: (e) => toast.error(errorText(e, 'Failed to reject')),
   });
 
   const deleteMutation = useMutation({
     mutationFn: (id: number) => api.delete(`/shift-end/${id}`),
-    onSuccess: () => { toast.success('Cash-up deleted'); qc.invalidateQueries({ queryKey: ['shift-history'] }); },
-    onError: (e: any) => toast.error(e.response?.data?.message || 'Failed to delete'),
+    onSuccess: () => { toast.success('Cash-up deleted'); refreshHistory(); },
+    onError: (e) => toast.error(errorText(e, 'Failed to delete')),
   });
-
-  const updateMutation = useMutation({
-    mutationFn: ({ id, declared_cash, notes }: { id: number; declared_cash: number; notes: string }) =>
-      api.put(`/shift-end/${id}`, { declared_cash, notes }),
-    onSuccess: () => {
-      toast.success('Cash-up updated');
-      setEditingId(null);
-      qc.invalidateQueries({ queryKey: ['shift-history'] });
-    },
-    onError: (e: any) => toast.error(e.response?.data?.message || 'Failed to update'),
-  });
-
-  const startEdit = (s: ShiftEndRecord) => {
-    setEditingId(s.id);
-    setEditForm({ declared_cash: String(s.declared_cash ?? 0), notes: s.notes ?? '' });
-  };
-
-  const onSubmit = (data: FormData) => {
-    const finalDeclared = activeCurrencies.length > 1
-      ? totalDeclaredFromCurrencies
-      : parseFloat(data.declared_cash);
-    submitMutation.mutate({
-      declared_cash: finalDeclared,
-      notes: data.notes,
-    } as any);
-  };
-
-  const variance = summary ? effectiveDeclaredCash - summary.expected_cash : 0;
 
   const downloadCashupPdf = () => {
     if (!summary) return;
@@ -228,6 +219,7 @@ export default function ShiftEndPage() {
     const doc = new jsPDF({ orientation: 'portrait', unit: 'pt', format: 'a4' });
     const pageWidth = doc.internal.pageSize.getWidth();
     const margin = 40;
+    const lastY = () => (doc as unknown as { lastAutoTable: { finalY: number } }).lastAutoTable.finalY;
     let y = 40;
 
     doc.setFont('helvetica', 'bold');
@@ -243,9 +235,6 @@ export default function ShiftEndPage() {
     y += 14;
     doc.text(`Shift started: ${new Date(summary.shift_start).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })}`, margin, y);
     y += 20;
-    doc.setDrawColor(225, 228, 232);
-    doc.line(margin, y, pageWidth - margin, y);
-    y += 20;
 
     autoTable(doc, {
       startY: y,
@@ -259,45 +248,57 @@ export default function ShiftEndPage() {
         ['Mobile Money', format(summary.mobile_money_sales ?? 0)],
         ['Other Payments', format(summary.other_sales ?? 0)],
         ['Refunds', format(summary.total_refunds ?? 0)],
-        ['Expected Cash in Drawer', format(summary.expected_cash ?? 0)],
-        ['Declared Cash', format(effectiveDeclaredCash)],
-        ['Variance', `${variance >= 0 ? '+' : ''}${format(variance)}`],
       ],
       theme: 'grid',
       styles: { font: 'helvetica', fontSize: 10, cellPadding: 6 },
       headStyles: { fillColor: [30, 41, 59], textColor: 255, fontStyle: 'bold' },
       columnStyles: { 1: { halign: 'right', fontStyle: 'bold' } },
     });
-    y = (doc as any).lastAutoTable.finalY + 24;
+    y = lastY() + 22;
 
-    if (activeCurrencies.length > 1) {
+    const section = (title: string) => {
       doc.setFont('helvetica', 'bold');
       doc.setFontSize(11);
       doc.setTextColor(30, 41, 59);
-      doc.text('Declared Cash by Currency', margin, y);
-      y += 10;
+      doc.text(title, margin, y);
+      y += 8;
+    };
+    section('Cash in the drawer, by currency');
+    autoTable(doc, {
+      startY: y,
+      margin: { left: margin, right: margin },
+      head: [['Currency', 'Expected', 'Counted', 'Difference']],
+      body: [
+        ...drawer.map((l) => [l.code, inCurrency(l.symbol, l.expected), l.counted == null ? '-' : inCurrency(l.symbol, l.counted), l.variance == null ? '-' : inCurrency(l.symbol, l.variance)]),
+        [`All together (USD)`, inCurrency(baseSymbol, drawerTotals.expected), drawerTotals.counted == null ? '-' : inCurrency(baseSymbol, drawerTotals.counted), drawerTotals.variance == null ? '-' : inCurrency(baseSymbol, drawerTotals.variance)],
+      ],
+      theme: 'grid',
+      styles: { font: 'helvetica', fontSize: 9, cellPadding: 5 },
+      headStyles: { fillColor: [241, 245, 249], textColor: [30, 41, 59], fontStyle: 'bold' },
+      columnStyles: { 1: { halign: 'right' }, 2: { halign: 'right' }, 3: { halign: 'right' } },
+    });
+    y = lastY() + 8;
+    const note = ratesNote(drawer);
+    if (note) { doc.setFont('helvetica', 'normal'); doc.setFontSize(8); doc.setTextColor(100, 116, 139); doc.text(`Added up at ${note}`, margin, y + 6); y += 14; }
+    y += 14;
+
+    if ((summary.exchanges ?? []).length > 0) {
+      section('Currency exchanges');
       autoTable(doc, {
         startY: y,
         margin: { left: margin, right: margin },
-        head: [['Currency', 'Counted', '≈ Base currency']],
-        body: activeCurrencies.map((cur) => {
-          const amt = parseFloat(currencyCash[cur.code] || '0') || 0;
-          return [`${cur.symbol} ${cur.code}`, amt.toFixed(2), format(cur.exchange_rate > 0 ? amt / cur.exchange_rate : amt)];
-        }),
+        head: [['Time', 'Handed in', 'Given out', 'Rate']],
+        body: summary.exchanges!.map((e) => [e.time ? new Date(e.time).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '', `${e.from_amount.toFixed(2)} ${e.from_currency}`, `${e.to_amount.toFixed(2)} ${e.to_currency}`, String(e.rate)]),
         theme: 'grid',
         styles: { font: 'helvetica', fontSize: 9, cellPadding: 5 },
         headStyles: { fillColor: [241, 245, 249], textColor: [30, 41, 59], fontStyle: 'bold' },
-        columnStyles: { 1: { halign: 'right' }, 2: { halign: 'right' } },
+        columnStyles: { 1: { halign: 'right' }, 2: { halign: 'right' }, 3: { halign: 'right' } },
       });
-      y = (doc as any).lastAutoTable.finalY + 24;
+      y = lastY() + 22;
     }
 
     if (summary.sales && summary.sales.length > 0) {
-      doc.setFont('helvetica', 'bold');
-      doc.setFontSize(11);
-      doc.setTextColor(30, 41, 59);
-      doc.text('Sales This Shift', margin, y);
-      y += 10;
+      section('Sales This Shift');
       autoTable(doc, {
         startY: y,
         margin: { left: margin, right: margin, bottom: 50 },
@@ -306,7 +307,7 @@ export default function ShiftEndPage() {
           s.reference,
           new Date(s.completed_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
           String(s.items_count),
-          s.payments.map((p) => METHOD_LABEL[p.method] ?? p.method).join(', '),
+          s.payments.map((p) => `${METHOD_LABEL[p.method] ?? p.method}${p.currency ? ` (${p.currency})` : ''}`).join(', '),
           format(s.total),
         ]),
         theme: 'striped',
@@ -339,7 +340,21 @@ export default function ShiftEndPage() {
     );
   };
 
-  // --- Success screen ---â€â€â€â€â€â€
+  const recordActions = (s: ShiftEndRecord, own: boolean) => [
+    { label: 'View', icon: <Eye size={14} />, onClick: () => setViewing(s) },
+    { label: 'Correct the count', icon: <Pencil size={14} />, hidden: s.status !== 'pending' || (!own && !isManager), onClick: () => setEditing(s) },
+    { label: 'Reopen', icon: <RotateCcw size={14} />, hidden: s.status === 'pending' || !canApprove, onClick: () => setReopening(s) },
+    {
+      label: 'Delete',
+      icon: <Trash2 size={14} />,
+      danger: true,
+      hidden: s.status !== 'pending',
+      disabled: deleteMutation.isPending,
+      onClick: () => { if (window.confirm('Delete this cash-up? The shift can be closed again afterwards.')) deleteMutation.mutate(s.id); },
+    },
+  ];
+
+  // --- Success screen ---
   if (isCashier && submitted) {
     return (
       <div className="w-full sm:p-6 max-w-lg mx-auto mt-20 text-center">
@@ -360,6 +375,10 @@ export default function ShiftEndPage() {
     );
   }
 
+  const varianceCell = (v: number | string) => (
+    <span className={Number(v) >= 0 ? 'text-green-600' : 'text-red-600'}>{Number(v) >= 0 ? '+' : ''}{format(Number(v))}</span>
+  );
+
   return (
     <div className="w-full sm:p-6 max-w-5xl mx-auto space-y-6">
       {/* Header */}
@@ -368,27 +387,29 @@ export default function ShiftEndPage() {
           <h1 className="text-2xl font-bold text-gray-900">Shift End</h1>
           <p className="text-gray-500 text-sm mt-0.5">
             {isCashier
-              ? `Close your shift and declare your cash — ${user?.name ?? ''}`
+              ? `Close your shift and count your cash, currency by currency — ${user?.name ?? ''}`
               : 'Manage and approve cashier shift closures'}
           </p>
         </div>
-        {isCashier && summary && (
-          <div className="flex items-center gap-3">
-            <button
-              onClick={downloadCashupPdf}
-              className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-blue-700 bg-blue-50 hover:bg-blue-100 rounded-md border border-blue-200 transition-colors"
-              title="Download this shift's cashup report as a PDF"
-            >
-              <Download size={13} /> Download PDF
-            </button>
-            <button
-              onClick={() => refetchSummary()}
-              className="text-xs text-blue-600 hover:underline"
-            >
-              Refresh
-            </button>
-          </div>
-        )}
+        <div className="flex items-center gap-3">
+          {canExchange && (
+            <Link to="/currency-exchange" className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-gray-700 bg-white hover:bg-gray-50 rounded-md border border-gray-200">
+              <ArrowLeftRight size={13} /> Exchange currency
+            </Link>
+          )}
+          {isCashier && summary && (
+            <>
+              <button
+                onClick={downloadCashupPdf}
+                className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-blue-700 bg-blue-50 hover:bg-blue-100 rounded-md border border-blue-200 transition-colors"
+                title="Download this shift's cashup report as a PDF"
+              >
+                <Download size={13} /> Download PDF
+              </button>
+              <button onClick={() => refetchSummary()} className="text-xs text-blue-600 hover:underline">Refresh</button>
+            </>
+          )}
+        </div>
       </div>
 
       {/* --- CASHIER VIEW --- */}
@@ -401,8 +422,8 @@ export default function ShiftEndPage() {
               : [
                   ['Total Revenue', format(summary?.total_sales ?? 0), 'text-blue-700', 'bg-blue-50 border-blue-100'],
                   ['Transactions',  String(summary?.total_transactions ?? 0), 'text-gray-900', 'bg-white border-gray-200'],
-                  ['Cash in Drawer',format(summary?.expected_cash ?? 0), 'text-green-700', 'bg-green-50 border-green-100'],
-                  ['Shift Started', summary?.shift_start ? new Date(summary.shift_start).toLocaleTimeString([], {hour:'2-digit', minute:'2-digit'}) : '"', 'text-gray-600', 'bg-white border-gray-200'],
+                  ['Cash in Drawer (USD)', inCurrency(baseSymbol, drawerTotals.expected), 'text-green-700', 'bg-green-50 border-green-100'],
+                  ['Shift Started', summary?.shift_start ? new Date(summary.shift_start).toLocaleTimeString([], {hour:'2-digit', minute:'2-digit'}) : '—', 'text-gray-600', 'bg-white border-gray-200'],
                 ].map(([label, value, textCls, bgCls]) => (
                   <div key={label} className={`rounded-md border p-4 ${bgCls}`}>
                     <p className="text-xs text-gray-500 mb-1">{label}</p>
@@ -413,8 +434,8 @@ export default function ShiftEndPage() {
 
           {/* Payment breakdown */}
           {summary && (
-            <div className="bg-white rounded-md border border-gray-200 p-4">
-              <h2 className="text-sm font-semibold text-gray-700 mb-3">Payment Breakdown</h2>
+            <div className="bg-white rounded-md border border-gray-200 p-4 space-y-4">
+              <h2 className="text-sm font-semibold text-gray-700">Payment Breakdown</h2>
               <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
                 {[
                   ['Cash',         summary.cash_sales,         'bg-emerald-50 text-emerald-700'],
@@ -428,23 +449,19 @@ export default function ShiftEndPage() {
                   </div>
                 ))}
               </div>
-
-              {/* Per-currency equivalent breakdown */}
-              {activeCurrencies.length > 1 && (
-                <div className="mt-4 border-t border-gray-100 pt-3">
-                  <p className="text-xs font-semibold text-gray-500 uppercase mb-2">Cash equivalents per currency</p>
-                  <div className="grid grid-cols-2 md:grid-cols-4 gap-2">
-                    {activeCurrencies.map((cur) => (
-                      <div key={cur.code} className="bg-gray-50 rounded-lg p-2.5 border border-gray-100">
-                        <p className="text-xs text-gray-500 font-medium">{cur.symbol} {cur.code}</p>
-                        <p className="text-sm font-bold text-gray-800 mt-0.5">
-                          {cur.symbol}{(summary.cash_sales * cur.exchange_rate).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-                        </p>
-                      </div>
-                    ))}
-                  </div>
+              {(summary.payments_by_currency ?? []).length > 0 && (
+                <div className="border-t border-gray-100 pt-3">
+                  <p className="text-xs font-semibold text-gray-500 uppercase mb-2">By method and currency</p>
+                  <PaymentsByCurrency rows={summary.payments_by_currency!} currencies={currencies} baseSymbol={baseSymbol} />
                 </div>
               )}
+            </div>
+          )}
+
+          {(summary?.exchanges ?? []).length > 0 && (
+            <div className="bg-white rounded-md border border-gray-200 overflow-hidden">
+              <div className="px-5 py-3 border-b border-gray-100 font-semibold text-gray-800 text-sm">Currency exchanges in your drawer</div>
+              <ExchangeList rows={summary!.exchanges!} currencies={currencies} />
             </div>
           )}
 
@@ -480,7 +497,7 @@ export default function ShiftEndPage() {
                           <div className="flex flex-wrap gap-1">
                             {sale.payments.map((p, i) => (
                               <span key={i} className="text-xs bg-gray-100 text-gray-700 px-1.5 py-0.5 rounded">
-                                {METHOD_LABEL[p.method] ?? p.method}
+                                {METHOD_LABEL[p.method] ?? p.method}{p.currency ? ` · ${p.currency}` : ''}
                               </span>
                             ))}
                           </div>
@@ -512,113 +529,36 @@ export default function ShiftEndPage() {
             </div>
           )}
 
-          {/* Declare cash & close shift */}
-          <div className="bg-white rounded-md border border-gray-200 p-6">
-            <h2 className="font-semibold text-gray-800 mb-1">Close Shift</h2>
-            <p className="text-sm text-gray-500 mb-4">Count the cash in your drawer and enter the amount below.</p>
-            <form onSubmit={handleSubmit(onSubmit)} className="space-y-4">
-
-              {/* Expected cash */}
-              <div>
-                <label className="block text-sm font-medium text-gray-700 mb-1">Expected Cash in Drawer</label>
-                <div className="w-full border border-gray-200 bg-gray-50 rounded-lg px-3 py-2 text-sm font-semibold text-green-700">
-                  {format(summary?.expected_cash ?? 0)}
-                </div>
-                {(summary?.total_refunds ?? 0) > 0 && (
-                  <p className="text-xs text-gray-500 mt-1">Cash sales less {format(summary?.total_refunds ?? 0)} refunded</p>
-                )}
-              </div>
-
-              {/* Per-currency cash declaration */}
-              {activeCurrencies.length > 1 ? (
-                <div className="space-y-3">
-                  <label className="block text-sm font-medium text-gray-700">Actual Cash by Currency <span className="text-red-500">*</span></label>
-                  <div className="space-y-4">
-                    {activeCurrencies.map((cur) => (
-                      <div key={cur.code} className="border border-gray-200 rounded-xl p-3">
-                        <div className="flex items-center justify-between mb-2">
-                          <span className="text-sm font-bold text-gray-700">{cur.symbol} {cur.code}</span>
-                          {cur.exchange_rate !== 1 && (
-                            <span className="text-xs text-gray-400">
-                              ≈ {format((parseFloat(currencyCash[cur.code] || '0') || 0) / cur.exchange_rate)} base
-                            </span>
-                          )}
-                        </div>
-                        <NumericKeypad
-                          value={currencyCash[cur.code] ?? ''}
-                          onChange={(v) => setCurrencyCash((prev) => ({ ...prev, [cur.code]: v }))}
-                          label={`${cur.symbol} ${cur.code} cash in drawer`}
-                          confirmLabel="✓ Set"
-                          confirmCls="bg-blue-600 hover:bg-blue-700 text-white border-blue-600"
-                        />
-                      </div>
-                    ))}
-                  </div>
-                  {totalDeclaredFromCurrencies > 0 && (
-                    <div className="flex justify-between text-sm font-semibold text-gray-700 border-t border-gray-200 pt-2">
-                      <span>Total (base currency)</span>
-                      <span className="text-blue-700">{format(totalDeclaredFromCurrencies)}</span>
-                    </div>
-                  )}
-                </div>
-              ) : (
-                <div>
-                  <label className="block text-sm font-medium text-gray-700 mb-2">
-                    Actual Cash in Drawer <span className="text-red-500">*</span>
-                  </label>
-                  <NumericKeypad
-                    value={watch('declared_cash') ?? ''}
-                    onChange={(v) => {
-                      // react-hook-form field sync
-                      const event = { target: { value: v } } as React.ChangeEvent<HTMLInputElement>;
-                      register('declared_cash').onChange(event);
-                    }}
-                    label="Cash in drawer"
-                    confirmLabel="✓ Set Amount"
-                    confirmCls="bg-blue-600 hover:bg-blue-700 text-white border-blue-600"
-                  />
-                  {errors.declared_cash && (
-                    <p className="text-red-500 text-xs mt-1">{errors.declared_cash.message}</p>
-                  )}
-                </div>
-              )}
-
-              {/* Live variance */}
-              {(activeCurrencies.length > 1 ? totalDeclaredFromCurrencies > 0 : watch('declared_cash') !== '') && (
-                <div className={`flex items-center justify-between rounded-lg px-4 py-3 text-sm font-medium ${
-                  variance === 0 ? 'bg-gray-50 text-gray-700'
-                  : variance > 0 ? 'bg-green-50 text-green-700'
-                  : 'bg-red-50 text-red-700'
-                }`}>
-                  <span>Cash Variance</span>
-                  <span>{variance >= 0 ? '+' : ''}{format(variance)}</span>
-                </div>
-              )}
-
-              <div>
-                <label className="block text-sm font-medium text-gray-700 mb-1">Notes (optional)</label>
-                <textarea
-                  {...register('notes')}
-                  rows={2}
-                  className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:ring-2 focus:ring-blue-500 focus:outline-none resize-none"
-                  placeholder="Any remarks about discrepancies..."
-                />
-              </div>
-
-              {submitMutation.isError && (
-                <p className="text-red-500 text-sm">
-                  {(submitMutation.error as any)?.response?.data?.message ?? 'Failed to submit. Please try again.'}
-                </p>
-              )}
-
-              <button
-                type="submit"
-                disabled={submitMutation.isPending}
-                className="w-full bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white font-semibold py-2.5 rounded-lg text-sm transition-colors"
-              >
-                {submitMutation.isPending ? 'Closing Shift...' : 'Close Shift & Submit'}
-              </button>
-            </form>
+          {/* Count each currency & close shift */}
+          <div className="bg-white rounded-md border border-gray-200 p-6 space-y-4">
+            <div>
+              <h2 className="font-semibold text-gray-800 mb-1">Close Shift</h2>
+              <p className="text-sm text-gray-500">Count the cash in your drawer one currency at a time and enter each amount in that currency.</p>
+            </div>
+            {(summary?.unrecorded_currency_sales ?? 0) > 0 && (
+              <p className="text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-md px-3 py-2">
+                {summary!.unrecorded_currency_sales} sale{summary!.unrecorded_currency_sales === 1 ? ' was' : 's were'} made on a till that doesn't record its currency yet (an older app) — {summary!.unrecorded_currency_sales === 1 ? 'it is' : 'they are'} expected in USD.
+              </p>
+            )}
+            <CurrencyCount lines={drawer} counts={counts} onCountsChange={setCounts} keypad baseSymbol={baseSymbol} />
+            <div>
+              <label className="block text-sm font-medium text-gray-700 mb-1">Notes (optional)</label>
+              <textarea
+                value={notes}
+                onChange={(e) => setNotes(e.target.value)}
+                rows={2}
+                className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:ring-2 focus:ring-blue-500 focus:outline-none resize-none"
+                placeholder="Any remarks about a difference..."
+              />
+            </div>
+            <button
+              type="button"
+              onClick={() => setConfirming(true)}
+              disabled={!summary || drawerTotals.counted == null}
+              className="w-full bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white font-semibold py-2.5 rounded-lg text-sm transition-colors"
+            >
+              {drawerTotals.counted == null ? 'Count your cash to close the shift' : 'Close Shift & Submit'}
+            </button>
           </div>
 
           {/* Cashier's own past shifts */}
@@ -643,55 +583,13 @@ export default function ShiftEndPage() {
                     {history.map((s) => (
                       <tr key={s.id} className="hover:bg-gray-50">
                         <td className="px-4 py-2.5 text-gray-700">{new Date(s.shift_end).toLocaleString([], { dateStyle: 'short', timeStyle: 'short' })}</td>
-                        <td className="px-4 py-2.5 text-right">{format(s.total_sales)}</td>
+                        <td className="px-4 py-2.5 text-right">{format(Number(s.total_sales))}</td>
                         <td className="px-4 py-2.5 text-right text-gray-500">{s.total_transactions}</td>
-                        <td className="px-4 py-2.5 text-right">{format(s.expected_cash)}</td>
-                        <td className="px-4 py-2.5 text-right">
-                          {editingId === s.id ? (
-                            <input
-                              type="number" step="0.01" min="0" autoFocus
-                              value={editForm.declared_cash}
-                              onChange={(e) => setEditForm((f) => ({ ...f, declared_cash: e.target.value }))}
-                              className="w-24 border border-blue-300 rounded-md px-2 py-1 text-right text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
-                            />
-                          ) : format(s.declared_cash)}
-                        </td>
-                        <td className={`px-4 py-2.5 text-right font-medium ${s.variance >= 0 ? 'text-green-600' : 'text-red-600'}`}>
-                          {s.variance >= 0 ? '+' : ''}{format(s.variance)}
-                        </td>
+                        <td className="px-4 py-2.5 text-right">{format(Number(s.expected_cash))}</td>
+                        <td className="px-4 py-2.5 text-right">{format(Number(s.declared_cash))}</td>
+                        <td className="px-4 py-2.5 text-right font-medium">{varianceCell(s.variance)}</td>
                         <td className="px-4 py-2.5 text-center">{statusBadge(s.status)}</td>
-                        <td className="px-4 py-2.5 text-center">
-                          {editingId === s.id ? (
-                            <div className="flex items-center justify-center gap-1">
-                              <button
-                                onClick={() => updateMutation.mutate({ id: s.id, declared_cash: parseFloat(editForm.declared_cash) || 0, notes: editForm.notes })}
-                                disabled={updateMutation.isPending}
-                                title="Save"
-                                className="p-1.5 text-green-600 hover:bg-green-50 rounded-lg disabled:opacity-50"
-                              >
-                                {updateMutation.isPending ? <Loader2 size={14} className="animate-spin" /> : <Check size={14} />}
-                              </button>
-                              <button onClick={() => setEditingId(null)} title="Cancel" className="p-1.5 text-gray-400 hover:bg-gray-100 rounded-lg">
-                                <X size={14} />
-                              </button>
-                            </div>
-                          ) : s.status === 'pending' ? (
-                            <RowActionsMenu
-                              actions={[
-                                { label: 'Edit', icon: <Pencil size={14} />, onClick: () => startEdit(s) },
-                                {
-                                  label: 'Delete',
-                                  icon: <Trash2 size={14} />,
-                                  danger: true,
-                                  disabled: deleteMutation.isPending,
-                                  onClick: () => { if (window.confirm('Delete this cash-up? You can close the shift again afterward.')) deleteMutation.mutate(s.id); },
-                                },
-                              ]}
-                            />
-                          ) : (
-                            <span className="text-gray-300 text-xs">"</span>
-                          )}
-                        </td>
+                        <td className="px-4 py-2.5 text-center"><RowActionsMenu actions={recordActions(s, true)} /></td>
                       </tr>
                     ))}
                   </tbody>
@@ -733,80 +631,41 @@ export default function ShiftEndPage() {
                   history.map((s) => (
                     <tr key={s.id} className="hover:bg-gray-50">
                       <td className="px-4 py-3">
-                        <p className="font-medium text-gray-900">{s.user?.name ?? '"'}</p>
+                        <p className="font-medium text-gray-900">{s.user?.name ?? '—'}</p>
                         <p className="text-xs text-gray-400">@{s.user?.username}</p>
                       </td>
-                      <td className="px-4 py-3 text-gray-500 text-xs">{new Date(s.shift_end).toLocaleString([], { dateStyle: 'short', timeStyle: 'short' })}</td>
-                      <td className="px-4 py-3 text-right">{format(s.total_sales)}</td>
+                      <td className="px-4 py-3 text-gray-500 text-xs">
+                        {new Date(s.shift_end).toLocaleString([], { dateStyle: 'short', timeStyle: 'short' })}
+                        {s.reopened_at && <span className="block text-amber-700">Reopened</span>}
+                      </td>
+                      <td className="px-4 py-3 text-right">{format(Number(s.total_sales))}</td>
                       <td className="px-4 py-3 text-right text-gray-500">{s.total_transactions}</td>
-                      <td className="px-4 py-3 text-right">{format(s.expected_cash)}</td>
-                      <td className="px-4 py-3 text-right">
-                        {editingId === s.id ? (
-                          <input
-                            type="number" step="0.01" min="0" autoFocus
-                            value={editForm.declared_cash}
-                            onChange={(e) => setEditForm((f) => ({ ...f, declared_cash: e.target.value }))}
-                            className="w-24 border border-blue-300 rounded-md px-2 py-1 text-right text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
-                          />
-                        ) : format(s.declared_cash)}
-                      </td>
-                      <td className={`px-4 py-3 text-right font-semibold ${s.variance >= 0 ? 'text-green-600' : 'text-red-600'}`}>
-                        {s.variance >= 0 ? '+' : ''}{format(s.variance)}
-                      </td>
+                      <td className="px-4 py-3 text-right">{format(Number(s.expected_cash))}</td>
+                      <td className="px-4 py-3 text-right">{format(Number(s.declared_cash))}</td>
+                      <td className="px-4 py-3 text-right font-semibold">{varianceCell(s.variance)}</td>
                       <td className="px-4 py-3 text-center">{statusBadge(s.status)}</td>
                       <td className="px-4 py-3 text-center">
-                        {editingId === s.id ? (
-                          <div className="flex items-center justify-center gap-1">
-                            <button
-                              onClick={() => updateMutation.mutate({ id: s.id, declared_cash: parseFloat(editForm.declared_cash) || 0, notes: editForm.notes })}
-                              disabled={updateMutation.isPending}
-                              title="Save"
-                              className="p-1.5 text-green-600 hover:bg-green-50 rounded-lg disabled:opacity-50"
-                            >
-                              {updateMutation.isPending ? <Loader2 size={14} className="animate-spin" /> : <Check size={14} />}
-                            </button>
-                            <button onClick={() => setEditingId(null)} title="Cancel" className="p-1.5 text-gray-400 hover:bg-gray-100 rounded-lg">
-                              <X size={14} />
-                            </button>
-                          </div>
-                        ) : (
-                          <div className="flex items-center justify-center gap-1">
-                            {s.status === 'pending' && (
-                              <>
-                                <button
-                                  onClick={() => approveMutation.mutate(s.id)}
-                                  disabled={approveMutation.isPending}
-                                  className="text-xs bg-green-600 hover:bg-green-700 text-white px-2.5 py-1 rounded-lg disabled:opacity-50"
-                                >
-                                  Approve
-                                </button>
-                                <button
-                                  onClick={() => rejectMutation.mutate(s.id)}
-                                  disabled={rejectMutation.isPending}
-                                  className="text-xs bg-red-50 hover:bg-red-100 text-red-700 border border-red-200 px-2.5 py-1 rounded-lg disabled:opacity-50"
-                                >
-                                  Reject
-                                </button>
-                              </>
-                            )}
-                            {s.status !== 'approved' && (
-                              <RowActionsMenu
-                                actions={[
-                                  { label: 'Edit', icon: <Pencil size={14} />, hidden: s.status !== 'pending', onClick: () => startEdit(s) },
-                                  {
-                                    label: 'Delete',
-                                    icon: <Trash2 size={14} />,
-                                    danger: true,
-                                    hidden: s.status === 'approved',
-                                    disabled: deleteMutation.isPending,
-                                    onClick: () => { if (window.confirm('Delete this cash-up record?')) deleteMutation.mutate(s.id); },
-                                  },
-                                ]}
-                              />
-                            )}
-                            {s.status === 'approved' && <span className="text-gray-300 text-xs">"</span>}
-                          </div>
-                        )}
+                        <div className="flex items-center justify-center gap-1">
+                          {s.status === 'pending' && canApprove && (
+                            <>
+                              <button
+                                onClick={() => { if (window.confirm(`Approve ${s.user?.name ?? 'this'}'s cash-up? It can then only be changed by reopening it.`)) approveMutation.mutate(s.id); }}
+                                disabled={approveMutation.isPending}
+                                className="text-xs bg-green-600 hover:bg-green-700 text-white px-2.5 py-1 rounded-lg disabled:opacity-50"
+                              >
+                                Approve
+                              </button>
+                              <button
+                                onClick={() => { if (window.confirm(`Reject ${s.user?.name ?? 'this'}'s cash-up?`)) rejectMutation.mutate(s.id); }}
+                                disabled={rejectMutation.isPending}
+                                className="text-xs bg-red-50 hover:bg-red-100 text-red-700 border border-red-200 px-2.5 py-1 rounded-lg disabled:opacity-50"
+                              >
+                                Reject
+                              </button>
+                            </>
+                          )}
+                          <RowActionsMenu actions={recordActions(s, false)} />
+                        </div>
                       </td>
                     </tr>
                   ))
@@ -816,6 +675,142 @@ export default function ShiftEndPage() {
           </div>
         </div>
       )}
+
+      {confirming && (
+        <ConfirmCountDialog
+          title="Close your shift?"
+          intro="Check the count before you submit — once a manager approves it, it can only be changed by reopening it."
+          lines={drawer}
+          baseSymbol={baseSymbol}
+          confirmLabel="Submit cash-up"
+          busy={submitMutation.isPending}
+          onCancel={() => setConfirming(false)}
+          onConfirm={() => submitMutation.mutate({ counts: countsPayload(drawer, counts), notes })}
+        />
+      )}
+      {viewing && <CashUpDetails record={viewing} baseSymbol={baseSymbol} format={format} onClose={() => setViewing(null)} />}
+      {editing && <CorrectCountDialog record={editing} baseSymbol={baseSymbol} onClose={() => setEditing(null)} onSaved={() => { setEditing(null); refreshHistory(); }} />}
+      {reopening && <ReopenDialog record={reopening} onClose={() => setReopening(null)} onDone={() => { setReopening(null); refreshHistory(); }} />}
+    </div>
+  );
+}
+
+/** A cash-up as it was submitted: each currency's count, and who approved or reopened it. */
+function CashUpDetails({ record: s, baseSymbol, format, onClose }: { record: ShiftEndRecord; baseSymbol: string; format: (n: number) => string; onClose: () => void }) {
+  const lines = s.currency_counts?.length ? s.currency_counts : null;
+  return (
+    <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/60 p-4">
+      <div className="bg-white rounded-lg w-full max-w-2xl shadow-2xl max-h-[92vh] flex flex-col" role="dialog" aria-modal="true" aria-labelledby="cashup-details-title">
+        <div className="flex items-center justify-between px-6 py-4 border-b">
+          <div>
+            <h2 id="cashup-details-title" className="text-lg font-bold text-gray-900">Cash-up — {s.user?.name ?? 'Cashier'}</h2>
+            <p className="text-xs text-gray-500">
+              {s.shift_start ? `${new Date(s.shift_start).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })} to ` : ''}{new Date(s.shift_end).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })}
+            </p>
+          </div>
+          <button type="button" onClick={onClose} aria-label="Close"><X size={20} className="text-gray-400" /></button>
+        </div>
+        <div className="px-6 py-4 space-y-4 overflow-y-auto text-sm">
+          {lines ? (
+            <CurrencyCount lines={lines} readOnly baseSymbol={baseSymbol} />
+          ) : (
+            <div className="grid grid-cols-3 gap-3">
+              {([['Expected', format(Number(s.expected_cash))], ['Declared', format(Number(s.declared_cash))], ['Variance', format(Number(s.variance))]] as [string, string][]).map(([k, v]) => (
+                <div key={k} className="bg-gray-50 border border-gray-200 rounded-lg px-3 py-2"><p className="text-xs text-gray-500">{k}</p><p className="font-bold">{v}</p></div>
+              ))}
+              <p className="col-span-3 text-xs text-gray-400">Counted before cash was counted per currency — one total in USD.</p>
+            </div>
+          )}
+          <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5 text-gray-700">
+            <dt className="text-gray-500">Status</dt><dd className="capitalize">{s.status}</dd>
+            {s.approved_at && <><dt className="text-gray-500">{s.status === 'rejected' ? 'Rejected' : 'Approved'}</dt><dd>{personName(s.approved_by) ?? '—'}, {new Date(s.approved_at).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })}</dd></>}
+            {s.reopened_at && <><dt className="text-gray-500">Reopened</dt><dd>{personName(s.reopened_by) ?? '—'}, {new Date(s.reopened_at).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })} — “{s.reopen_reason}”</dd></>}
+            {s.notes && <><dt className="text-gray-500">Notes</dt><dd>{s.notes}</dd></>}
+          </dl>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/** Correct a pending cash-up's count, currency by currency (one total for a cash-up from before currencies were counted). */
+function CorrectCountDialog({ record, baseSymbol, onClose, onSaved }: { record: ShiftEndRecord; baseSymbol: string; onClose: () => void; onSaved: () => void }) {
+  const kept = record.currency_counts?.length ? record.currency_counts : null;
+  const [counts, setCounts] = useState<Counts>(() => Object.fromEntries((kept ?? []).map((l) => [l.code, l.counted == null ? '' : String(l.counted)])));
+  const [declared, setDeclared] = useState(String(Number(record.declared_cash ?? 0)));
+  const [notes, setNotes] = useState(record.notes ?? '');
+  const lines = kept ? withCounts(kept, counts) : [];
+
+  const save = useMutation({
+    mutationFn: () => api.put(`/shift-end/${record.id}`, kept ? { counts: countsPayload(lines, counts), notes } : { declared_cash: Number(declared) || 0, notes }),
+    onSuccess: () => { toast.success('Cash-up updated'); onSaved(); },
+    onError: (e) => toast.error(errorText(e, 'Failed to update')),
+  });
+
+  return (
+    <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/60 p-4">
+      <div className="bg-white rounded-lg w-full max-w-2xl shadow-2xl max-h-[92vh] flex flex-col" role="dialog" aria-modal="true" aria-labelledby="correct-count-title">
+        <div className="flex items-center justify-between px-6 py-4 border-b">
+          <h2 id="correct-count-title" className="text-lg font-bold text-gray-900">Correct the count — {record.user?.name ?? 'Cashier'}</h2>
+          <button type="button" onClick={onClose} aria-label="Close"><X size={20} className="text-gray-400" /></button>
+        </div>
+        <div className="px-6 py-4 space-y-4 overflow-y-auto">
+          {kept ? (
+            <CurrencyCount lines={lines} counts={counts} onCountsChange={setCounts} baseSymbol={baseSymbol} />
+          ) : (
+            <label className="block text-sm">
+              <span className="font-medium text-gray-700">Cash counted (USD)</span>
+              <input type="number" min="0" step="0.01" value={declared} onChange={(e) => setDeclared(e.target.value)} className="mt-1 w-40 border border-gray-300 rounded-md px-2 py-1.5 text-right" />
+            </label>
+          )}
+          <label className="block text-sm">
+            <span className="font-medium text-gray-700">Notes</span>
+            <textarea value={notes} onChange={(e) => setNotes(e.target.value)} rows={2} className="mt-1 w-full border border-gray-300 rounded-md px-3 py-2 text-sm resize-none" />
+          </label>
+        </div>
+        <div className="flex gap-3 px-6 py-4 border-t">
+          <button type="button" onClick={onClose} className="flex-1 border border-gray-300 text-gray-700 py-2.5 rounded-md text-sm font-medium hover:bg-gray-50">Cancel</button>
+          <button type="button" onClick={() => { if (window.confirm('Save the corrected count?')) save.mutate(); }} disabled={save.isPending} className="flex-1 bg-blue-600 hover:bg-blue-700 text-white font-semibold py-2.5 rounded-md text-sm flex items-center justify-center gap-2 disabled:opacity-60">
+            {save.isPending && <Loader2 size={14} className="animate-spin" />} Save
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/** Reopen an approved or rejected cash-up so it can be corrected — the reason is kept on the record. */
+function ReopenDialog({ record, onClose, onDone }: { record: ShiftEndRecord; onClose: () => void; onDone: () => void }) {
+  const [reason, setReason] = useState('');
+  const reopen = useMutation({
+    mutationFn: () => api.patch(`/shift-end/${record.id}/reopen`, { reason: reason.trim() }),
+    onSuccess: () => { toast.success('Cash-up reopened — it can be corrected and approved again'); onDone(); },
+    onError: (e) => toast.error(errorText(e, 'Could not reopen the cash-up')),
+  });
+
+  return (
+    <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/60 p-4">
+      <div className="bg-white rounded-lg w-full max-w-md shadow-2xl" role="dialog" aria-modal="true" aria-labelledby="reopen-title">
+        <div className="flex items-center justify-between px-6 py-4 border-b">
+          <h2 id="reopen-title" className="text-lg font-bold text-gray-900">Reopen this cash-up?</h2>
+          <button type="button" onClick={onClose} aria-label="Close"><X size={20} className="text-gray-400" /></button>
+        </div>
+        <form onSubmit={(e) => { e.preventDefault(); if (reason.trim()) reopen.mutate(); }} className="px-6 py-4 space-y-4">
+          <p className="text-sm text-gray-600">
+            {record.user?.name ?? 'This cashier'}'s {record.status} cash-up goes back to pending so its count can be corrected, then approved again. Who reopened it and why stay on the record.
+          </p>
+          <label className="block text-sm">
+            <span className="font-medium text-gray-700">Reason</span>
+            <textarea value={reason} onChange={(e) => setReason(e.target.value)} rows={2} required autoFocus maxLength={1000} placeholder="e.g. R50 found in the safe after the count" className="mt-1 w-full border border-gray-300 rounded-md px-3 py-2 text-sm resize-none" />
+          </label>
+          <div className="flex gap-3">
+            <button type="button" onClick={onClose} className="flex-1 border border-gray-300 text-gray-700 py-2.5 rounded-md text-sm font-medium hover:bg-gray-50">Cancel</button>
+            <button type="submit" disabled={!reason.trim() || reopen.isPending} className="flex-1 bg-amber-500 hover:bg-amber-600 text-gray-900 font-semibold py-2.5 rounded-md text-sm flex items-center justify-center gap-2 disabled:opacity-60">
+              {reopen.isPending && <Loader2 size={14} className="animate-spin" />} Reopen
+            </button>
+          </div>
+        </form>
+      </div>
     </div>
   );
 }

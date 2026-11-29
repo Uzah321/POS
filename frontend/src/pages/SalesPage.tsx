@@ -51,8 +51,19 @@ function RefundModal({ sale, onClose, formatAmount }: { sale: any; onClose: () =
         .filter((i) => i.quantity > 0);
       return refundsApi.create({ sale_id: sale.id, reason: reason || undefined, items: selected });
     },
-    onSuccess: () => {
-      toast.success('Refund processed');
+    onSuccess: (r) => {
+      // Points the sale was paid with went back onto the customer's balance —
+      // that part of the refund isn't handed back as money.
+      const loyalty = r.data?.data?.loyalty;
+      const refunded = parseFloat(r.data?.data?.amount ?? '0') || 0;
+      if (loyalty?.points_returned > 0) {
+        toast.success(
+          `Refund processed. ${Number(loyalty.points_returned).toLocaleString()} points (${formatAmount(loyalty.value_returned)}) went back to the customer's balance — pay back ${formatAmount(Math.max(0, refunded - loyalty.value_returned))}.`,
+          { duration: 10000 },
+        );
+      } else {
+        toast.success(loyalty?.points_taken_back > 0 ? `Refund processed — ${Number(loyalty.points_taken_back).toLocaleString()} loyalty points taken back` : 'Refund processed');
+      }
       qc.invalidateQueries({ queryKey: ['sales'] });
       qc.invalidateQueries({ queryKey: ['sale', sale.id] });
       // A restocked refund puts stock back — refresh every view that shows a

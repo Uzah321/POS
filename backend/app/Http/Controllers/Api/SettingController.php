@@ -1,6 +1,8 @@
 <?php namespace App\Http\Controllers\Api;
 use App\Models\Setting;
 use App\Services\Fiscal\ZimraVatRates;
+use App\Services\Loyalty\LoyaltySettings;
+use App\Support\StoreMailer;
 use Illuminate\Http\Request;
 
 class SettingController extends BaseApiController
@@ -31,7 +33,7 @@ class SettingController extends BaseApiController
      * with, and what a receipt shows (receipt_show_*, Settings > Receipts &
      * Invoices) — a cashier's till and the Android app print it.
      */
-    private const PUBLIC_PREFIXES = ['barcode_weight_', 'barcode_price_', 'receipt_show_'];
+    private const PUBLIC_PREFIXES = ['barcode_weight_', 'barcode_price_', 'receipt_show_', 'loyalty_'];
 
     /** Never sent to a browser, not even an admin's, nor saved from here — see GoFiscalController. */
     private const SERVER_ONLY_KEYS = [\App\Services\GoFiscal\GoFiscalClient::KEY_SETTING];
@@ -46,6 +48,9 @@ class SettingController extends BaseApiController
     public function index(Request $request): \Illuminate\Http\JsonResponse
     {
         $settings = Setting::all()->keyBy('key')->map(fn($s) => $s->value)->except(self::SERVER_ONLY_KEYS);
+        // The email password is saved here but never sent back — only whether there is one.
+        $settings['mail_password_set'] = filled($settings['mail_password'] ?? null) ? 'true' : 'false';
+        $settings = $settings->except(StoreMailer::WRITE_ONLY);
         if (! $request->user()?->can('manage_settings')) {
             $settings = $settings->filter(fn($v, $key) => in_array($key, self::PUBLIC_KEYS, true)
                 || \Illuminate\Support\Str::startsWith($key, self::PUBLIC_PREFIXES));
@@ -60,7 +65,21 @@ class SettingController extends BaseApiController
      */
     public function update(Request $request, ZimraVatRates $zimra): \Illuminate\Http\JsonResponse
     {
-        $changes = $request->except([...self::SERVER_ONLY_KEYS, ...self::SYSTEM_KEYS]);
+        $changes = $request->except([...self::SERVER_ONLY_KEYS, ...self::SYSTEM_KEYS, 'mail_password_set']);
+
+        // Loyalty rules are checked together — the saved ones with these
+        // changes over them — since one depends on another (a redemption
+        // value is needed only once redeeming is on, and so on).
+        $changes = LoyaltySettings::normalize($changes);
+        if (collect(array_keys($changes))->contains(fn ($k) => LoyaltySettings::isLoyaltyKey((string) $k))) {
+            $saved = Setting::where('key', 'like', 'loyalty_%')->pluck('value', 'key')->all();
+            if ($errors = LoyaltySettings::validate(array_merge($saved, $changes))) {
+                return $this->error(reset($errors), 422, array_map(fn ($m) => [$m], $errors));
+            }
+        }
+        if ($errors = StoreMailer::validate($changes)) {
+            return $this->error(reset($errors), 422, array_map(fn ($m) => [$m], $errors));
+        }
 
         if (array_key_exists('tax_enabled', $changes)) {
             $changes['tax_enabled'] = filter_var($changes['tax_enabled'], FILTER_VALIDATE_BOOLEAN) ? 'true' : 'false';
@@ -83,7 +102,37 @@ class SettingController extends BaseApiController
         foreach ($changes as $key => $value) {
             Setting::set($key, $value);
         }
-        return $this->success((object) $changes, 'Settings saved');
+        if (array_key_exists('mail_password', $changes)) {
+            $changes['mail_password_set'] = filled($changes['mail_password']) ? 'true' : 'false';
+        }
+        return $this->success((object) collect($changes)->except(StoreMailer::WRITE_ONLY)->all(), 'Settings saved');
+    }
+
+    /** POST /settings/test-email — sends a short email with what's saved on Settings > Email. */
+    public function testEmail(Request $request): \Illuminate\Http\JsonResponse
+    {
+        $data = $request->validate(['to' => 'required|email']);
+        if (! StoreMailer::configured()) {
+            return $this->error('Fill in the SMTP server on Settings > Email and Save Changes first.', 422);
+        }
+
+        [$address, $name] = StoreMailer::from();
+        $store = Setting::get('company_name') ?: config('app.name');
+        try {
+            StoreMailer::mailer()->raw(
+                "This is a test email from {$store}. Loyalty emails to your customers will be sent the same way.",
+                function ($message) use ($data, $address, $name, $store) {
+                    $message->to($data['to'])->subject("Test email from {$store}");
+                    if ($address) {
+                        $message->from($address, $name ?: null);
+                    }
+                },
+            );
+        } catch (\Throwable $e) {
+            return $this->error('The email could not be sent: ' . $e->getMessage(), 422);
+        }
+
+        return $this->success(null, "Test email sent to {$data['to']}");
     }
 
     /** ZIMRA's standard VAT rate for this store's fiscal devices, for Settings to show beside Tax Rate. */

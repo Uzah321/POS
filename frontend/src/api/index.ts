@@ -80,8 +80,22 @@ export const customersApi = {
   update: (id: number, data: object) => api.put(`/customers/${id}`, data),
   delete: (id: number) => api.delete(`/customers/${id}`),
   history: (id: number, params?: object) => api.get(`/customers/${id}/purchase-history`, { params }),
-  getLoyalty: (id: number) => api.get(`/customers/${id}/loyalty`),
-  redeemLoyalty: (id: number, points: number, note?: string) => api.post(`/customers/${id}/loyalty/redeem`, { points, note }),
+};
+
+// The loyalty programme — the till's lookups, a customer's points, the dashboard.
+export const loyaltyApi = {
+  // What the till shows for a customer on a sale of this total (base currency).
+  checkout: (customerId: number, params: { total: number; branch_id?: number }) => api.get(`/loyalty/customers/${customerId}/checkout`, { params }),
+  // A new customer, joined to the programme; 409 with the existing one when their phone or email is already on file.
+  register: (data: { name: string; phone?: string; email?: string; date_of_birth?: string; loyalty_emails?: boolean; branch_id?: number }) => api.post('/loyalty/customers', data),
+  enrol: (customerId: number) => api.post(`/loyalty/customers/${customerId}/enrol`),
+  profile: (customerId: number, params?: object) => api.get(`/loyalty/customers/${customerId}`, { params }),
+  adjust: (customerId: number, data: { points: number; reason: string; request_key: string }) => api.post(`/loyalty/customers/${customerId}/adjust`, data),
+  preview: (data: { amount: number; settings: Record<string, string> }) => api.post('/loyalty/preview', data),
+  dashboard: (params?: object) => api.get('/loyalty/dashboard', { params }),
+  activity: (params?: object) => api.get('/loyalty/activity', { params }),
+  notifications: (params?: object) => api.get('/loyalty/notifications', { params }),
+  retryNotification: (id: number) => api.post(`/loyalty/notifications/${id}/retry`),
 };
 
 export const suppliersApi = {
@@ -166,6 +180,8 @@ export const settingsApi = {
   zimraVat: () => api.get('/settings/zimra-vat'),
   // Send only the settings to change; the others stay as they are.
   update: (data: object) => api.post('/settings', data),
+  // A short email sent with what's saved on Settings > Email.
+  testEmail: (to: string) => api.post('/settings/test-email', { to }),
 };
 
 export const categoriesApi = {
@@ -301,6 +317,30 @@ export const rentalsApi = {
 export const stockReconciliationApi = {
   reconcile: (params?: object) => api.get('/stock-reconciliation', { params }),
   exportCsv: (params?: object) => api.get('/stock-reconciliation', { params: { ...params, export: 'csv' }, responseType: 'blob' }),
+};
+
+// The balance sheet: the figures the system works out, the lines entered by
+// hand (amounts in base currency), and dated copies kept as they were.
+export const balanceSheetApi = {
+  get: (params?: object) => api.get('/balance-sheet', { params }),
+  addLine: (data: { section: string; name: string; amount: number; notes?: string | null; branch_id?: number | null }) => api.post('/balance-sheet/items', data),
+  updateLine: (id: number, data: { section?: string; name?: string; amount?: number; notes?: string | null; branch_id?: number | null }) => api.put(`/balance-sheet/items/${id}`, data),
+  removeLine: (id: number) => api.delete(`/balance-sheet/items/${id}`),
+  snapshots: (params?: object) => api.get('/balance-sheet/snapshots', { params }),
+  snapshot: (id: number) => api.get(`/balance-sheet/snapshots/${id}`),
+  save: (data: { label?: string; branch_id?: number }) => api.post('/balance-sheet/snapshots', data),
+  removeSnapshot: (id: number) => api.delete(`/balance-sheet/snapshots/${id}`),
+};
+
+// Currency exchanges: cash changed between a currency and USD (never a sale).
+export const currencyExchangeApi = {
+  list: (params?: object) => api.get('/currency-exchanges', { params }),
+  // What a drawer should hold in each currency now (none: the caller's own).
+  drawer: (cashierId?: number | null) => api.get('/currency-exchanges/drawer', { params: cashierId ? { cashier_id: cashierId } : {} }),
+  cashiers: (params?: object) => api.get('/currency-exchanges/cashiers', { params }),
+  create: (data: { from_currency: string; to_currency: string; from_amount: number; rate: number; cashier_id: number | null; branch_id?: number; notes?: string | null }) =>
+    api.post('/currency-exchanges', data),
+  void: (id: number, reason: string) => api.post(`/currency-exchanges/${id}/void`, { reason }),
 };
 
 export const financialReportApi = {

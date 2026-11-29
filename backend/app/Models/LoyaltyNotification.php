@@ -1,0 +1,41 @@
+<?php
+
+namespace App\Models;
+
+use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\BelongsTo;
+
+/**
+ * A loyalty email the POS decided to send, and what became of it. The
+ * unique_key names the event it's for (this sale's points, this milestone on
+ * this credit, this lot about to expire), so the same email is never sent twice.
+ */
+class LoyaltyNotification extends Model
+{
+    public const EVENT_EARNED    = 'earned';
+    public const EVENT_MILESTONE = 'milestone';
+    public const EVENT_REDEEMED  = 'redeemed';
+    public const EVENT_EXPIRY    = 'expiry_warning';
+    public const EVENT_WELCOME   = 'welcome';
+    public const EVENT_BIRTHDAY  = 'birthday';
+
+    public const STATUS_PENDING = 'pending';
+    public const STATUS_SENT    = 'sent';
+    public const STATUS_SKIPPED = 'skipped';
+    public const STATUS_FAILED  = 'failed';
+
+    protected $fillable = [
+        'customer_id', 'loyalty_transaction_id', 'sale_id', 'event', 'unique_key', 'email',
+        'status', 'reason', 'attempts', 'data', 'sent_at',
+    ];
+
+    protected $casts = [
+        'data'     => 'array',
+        'attempts' => 'integer',
+        'sent_at'  => 'datetime',
+    ];
+
+    public function customer(): BelongsTo { return $this->belongsTo(Customer::class); }
+    public function transaction(): BelongsTo { return $this->belongsTo(LoyaltyTransaction::class, 'loyalty_transaction_id'); }
+    public function sale(): BelongsTo { return $this->belongsTo(Sale::class); }
+}

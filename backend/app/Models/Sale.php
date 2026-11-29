@@ -28,6 +28,8 @@ class Sale extends Model
 
     protected $fillable = [
         'reference', 'branch_id', 'business_type', 'warehouse_id', 'register_id', 'customer_id', 'user_id', 'status', 'kds_status',
+        // The currency the till took the sale in and its rate (units per 1 USD); amounts stay in USD.
+        'currency_code', 'exchange_rate',
         'subtotal', 'discount_amount', 'tax_amount', 'total', 'amount_paid', 'change_due',
         'discount_type', 'discount_value', 'coupon_code', 'notes', 'is_offline', 'completed_at',
         'table_number', 'order_type', 'table_id', 'waiter_id',

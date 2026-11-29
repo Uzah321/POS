@@ -1,10 +1,14 @@
-import { useMemo, useState, type ReactNode } from 'react';
+import { useMemo, useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { settingsApi } from '../api';
 import {
   Loader2, Save, Building2, ShoppingCart, Package, Landmark, Barcode, Scale, Image as ImageIcon, Trash2, Percent, Receipt as ReceiptIcon,
-  type LucideIcon,
+  Gift, Mail,
 } from 'lucide-react';
+import { Section, ToggleRow } from '../components/settings/SettingsUI';
+import { field, isNotOff, isOn } from '../components/settings/settingsValues';
+import LoyaltySettingsTab from '../components/settings/LoyaltySettingsTab';
+import EmailSettingsTab from '../components/settings/EmailSettingsTab';
 import toast from 'react-hot-toast';
 import { fetchAllProducts } from '../lib/productSearch';
 import FiscalisationPanel from '../components/FiscalisationPanel';
@@ -21,50 +25,9 @@ import {
   scaleLayoutSettings, singleReading, switchedLayoutSettings, switchedLayoutsEnabled, type ScaleBarcodeLayout,
 } from '../lib/barcode/embeddedBarcode';
 
-function Toggle({ checked, onChange }: { checked: boolean; onChange: (v: boolean) => void }) {
-  return (
-    <button
-      type="button"
-      onClick={() => onChange(!checked)}
-      className={`relative w-11 h-6 flex-shrink-0 rounded-full transition-colors focus:outline-none ${checked ? 'bg-blue-600' : 'bg-gray-200'}`}
-    >
-      <span className={`absolute top-0.5 left-0.5 w-5 h-5 rounded-full bg-white shadow transition-transform ${checked ? 'translate-x-5' : 'translate-x-0'}`} />
-    </button>
-  );
-}
-
-function ToggleRow({ label, description, checked, onChange }: { label: string; description: string; checked: boolean; onChange: (v: boolean) => void }) {
-  return (
-    <div className="flex items-center justify-between gap-4 py-4 border-b border-gray-50 last:border-0">
-      <div>
-        <p className="text-sm font-semibold text-gray-900">{label}</p>
-        <p className="text-xs text-gray-400 mt-0.5">{description}</p>
-      </div>
-      <Toggle checked={checked} onChange={onChange} />
-    </div>
-  );
-}
-
-const field = 'w-full border border-gray-200 rounded-md px-4 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 bg-gray-50 focus:bg-white transition-colors';
-
-/** One card of settings, under a heading. */
-function Section({ icon: Icon, title, bodyClassName = 'p-6', children }: { icon: LucideIcon; title: string; bodyClassName?: string; children: ReactNode }) {
-  return (
-    <div className="bg-white rounded-lg border border-gray-100 shadow-sm overflow-hidden">
-      <div className="flex items-center gap-3 px-6 py-4 border-b border-gray-100">
-        <div className="w-8 h-8 bg-blue-50 rounded-lg flex items-center justify-center">
-          <Icon size={16} className="text-blue-600" />
-        </div>
-        <h2 className="font-semibold text-gray-900">{title}</h2>
-      </div>
-      <div className={bodyClassName}>{children}</div>
-    </div>
-  );
-}
-
 // The page's tabs. Their key is also the #hash that opens one
 // (Hardware links to /settings#receipts).
-const SETTINGS_TABS = ['business', 'tax', 'register', 'inventory', 'receipts', 'barcodes'] as const;
+const SETTINGS_TABS = ['business', 'tax', 'register', 'inventory', 'receipts', 'barcodes', 'loyalty', 'email'] as const;
 type SettingsTab = typeof SETTINGS_TABS[number];
 
 /** The tab a setting is changed on, to mark tabs with changes not saved yet. */
@@ -72,8 +35,10 @@ function tabOf(key: string): SettingsTab | undefined {
   if (key === 'tax_enabled' || key === 'tax_rate') return 'tax';
   if (key.startsWith('company_')) return 'business';
   if (key.startsWith('barcode_')) return 'barcodes';
+  if (key.startsWith('loyalty_')) return 'loyalty';
+  if (key.startsWith('mail_')) return 'email';
   if (['low_stock_alerts', 'block_negative_stock', 'low_stock_threshold'].includes(key)) return 'inventory';
-  if (['loyalty_enabled', 'multi_currency_enabled', 'require_table_number', 'pos_tile_theme', 'receipt_auto_print'].includes(key)) return 'register';
+  if (['multi_currency_enabled', 'require_table_number', 'pos_tile_theme', 'receipt_auto_print'].includes(key)) return 'register';
   if (key.startsWith('receipt_')) return 'receipts';
   return undefined;
 }
@@ -341,14 +306,10 @@ function ScaleLabelTest({ settings, onApply, onReadAs }: {
   );
 }
 
-const isOn = (v: unknown) => v === true || v === 'true';
-const isNotOff = (v: unknown) => v !== false && v !== 'false';
-
 /** The page's switches as the settings have them (a missing one at its default). */
 function readToggles(s: Record<string, unknown>) {
   return {
     tax_enabled: isOn(s.tax_enabled),
-    loyalty_enabled: isOn(s.loyalty_enabled),
     multi_currency_enabled: isOn(s.multi_currency_enabled),
     receipt_auto_print: isOn(s.receipt_auto_print),
     low_stock_alerts: isNotOff(s.low_stock_alerts),
@@ -559,6 +520,8 @@ export default function SettingsPage() {
           { key: 'inventory', label: 'Inventory', icon: Package },
           { key: 'receipts', label: 'Receipts', icon: ReceiptIcon },
           { key: 'barcodes', label: 'Barcodes', icon: Barcode },
+          { key: 'loyalty', label: 'Loyalty', icon: Gift },
+          { key: 'email', label: 'Email', icon: Mail },
         ].map((t) => ({ ...t, key: t.key as SettingsTab, unsaved: unsavedTabs.has(t.key as SettingsTab) }))}
       />
 
@@ -635,12 +598,6 @@ export default function SettingsPage() {
 
       {tab === 'register' && (
         <Section icon={ShoppingCart} title="Register Preferences" bodyClassName="px-6 py-2">
-          <ToggleRow
-            label="Loyalty Points"
-            description="Allow customers to earn and redeem points"
-            checked={toggles.loyalty_enabled}
-            onChange={(v) => edit({ loyalty_enabled: v })}
-          />
           <ToggleRow
             label="Multi-Currency"
             description="Support multiple currencies at checkout"
@@ -733,6 +690,10 @@ export default function SettingsPage() {
           taxEnabled={toggles.tax_enabled}
         />
       )}
+
+      {tab === 'loyalty' && <LoyaltySettingsTab values={values} edit={edit} onOpenEmail={() => openTab('email')} />}
+
+      {tab === 'email' && <EmailSettingsTab values={values} edit={edit} unsaved={unsavedTabs.has('email')} />}
 
       {/* Barcodes — embedded weight/price barcodes, the convention a scale
           uses to print a barcode whose digits encode a PLU code plus a

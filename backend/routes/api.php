@@ -12,6 +12,7 @@ use App\Http\Controllers\Api\PurchaseOrderController;
 use App\Http\Controllers\Api\InventoryController;
 use App\Http\Controllers\Api\ExpenseController;
 use App\Http\Controllers\Api\ReportController;
+use App\Http\Controllers\Api\BalanceSheetController;
 use App\Http\Controllers\Api\CurrencyController;
 use App\Http\Controllers\Api\LaybyController;
 use App\Http\Controllers\Api\QuotationController;
@@ -160,9 +161,23 @@ Route::middleware(['auth:sanctum', 'license'])->group(function () {
 
     // Customers
     Route::get('/customers/{customer}/purchase-history', [CustomerController::class, 'purchaseHistory']);
-    Route::get('/customers/{customer}/loyalty', [CustomerController::class, 'loyalty']);
-    Route::post('/customers/{customer}/loyalty/redeem', [CustomerController::class, 'redeemLoyalty']);
     Route::apiResource('customers', CustomerController::class);
+
+    // Loyalty — each action checks its own permission (LoyaltyController):
+    // the till's (create_sales / manage_customers), history (view_customers /
+    // view_loyalty), adjustments (adjust_loyalty), dashboard (view_loyalty).
+    Route::prefix('loyalty')->controller(\App\Http\Controllers\Api\LoyaltyController::class)->group(function () {
+        Route::post('/customers', 'register');
+        Route::get('/customers/{customer}', 'show');
+        Route::get('/customers/{customer}/checkout', 'checkout');
+        Route::post('/customers/{customer}/enrol', 'enrol');
+        Route::post('/customers/{customer}/adjust', 'adjust');
+        Route::get('/dashboard', 'dashboard');
+        Route::get('/activity', 'activity');
+        Route::get('/notifications', 'notifications');
+        Route::post('/notifications/{notification}/retry', 'retry');
+        Route::post('/preview', 'preview')->middleware('permission:manage_settings');
+    });
 
     // Suppliers
     Route::apiResource('suppliers', SupplierController::class);
@@ -227,6 +242,17 @@ Route::middleware(['auth:sanctum', 'license'])->group(function () {
     Route::post('/shift-end', [\App\Http\Controllers\Api\ShiftEndController::class, 'store']);
     Route::patch('/shift-end/{shiftEnd}/approve', [\App\Http\Controllers\Api\ShiftEndController::class, 'approve']);
     Route::patch('/shift-end/{shiftEnd}/reject', [\App\Http\Controllers\Api\ShiftEndController::class, 'reject']);
+    // An approved/rejected cash-up back to pending, with a reason (approve_cash_ups, checked in the controller).
+    Route::patch('/shift-end/{shiftEnd}/reopen', [\App\Http\Controllers\Api\ShiftEndController::class, 'reopen']);
+
+    // Currency exchanges — cash changed between a currency and USD; never a sale.
+    Route::middleware('permission:convert_currency')->group(function () {
+        Route::get('/currency-exchanges', [\App\Http\Controllers\Api\CurrencyExchangeController::class, 'index']);
+        Route::get('/currency-exchanges/drawer', [\App\Http\Controllers\Api\CurrencyExchangeController::class, 'drawer']);
+        Route::get('/currency-exchanges/cashiers', [\App\Http\Controllers\Api\CurrencyExchangeController::class, 'cashiers']);
+        Route::post('/currency-exchanges', [\App\Http\Controllers\Api\CurrencyExchangeController::class, 'store']);
+        Route::post('/currency-exchanges/{exchange}/void', [\App\Http\Controllers\Api\CurrencyExchangeController::class, 'void']);
+    });
     Route::get('/shift-end/{shiftEnd}', [\App\Http\Controllers\Api\ShiftEndController::class, 'show']);
     Route::put('/shift-end/{shiftEnd}', [\App\Http\Controllers\Api\ShiftEndController::class, 'update']);
     Route::delete('/shift-end/{shiftEnd}', [\App\Http\Controllers\Api\ShiftEndController::class, 'destroy']);
@@ -234,6 +260,8 @@ Route::middleware(['auth:sanctum', 'license'])->group(function () {
     // End of Day — matches /day-end frontend route's manage_day_end gate
     Route::middleware('permission:manage_day_end')->group(function () {
         Route::get('/end-of-day/summary', [\App\Http\Controllers\Api\EndOfDayController::class, 'summary']);
+        // Every sale, item, refund and expense behind the day's figures — for the PDF and Excel downloads.
+        Route::get('/end-of-day/report', [\App\Http\Controllers\Api\EndOfDayController::class, 'report']);
         Route::get('/end-of-day', [\App\Http\Controllers\Api\EndOfDayController::class, 'index']);
         Route::post('/end-of-day', [\App\Http\Controllers\Api\EndOfDayController::class, 'store']);
     });
@@ -299,6 +327,7 @@ Route::middleware(['auth:sanctum', 'license'])->group(function () {
         Route::get('/settings/current', [\App\Http\Controllers\Api\SettingController::class, 'index']);
         Route::get('/settings/zimra-vat', [\App\Http\Controllers\Api\SettingController::class, 'zimraVat']);
         Route::post('/settings', [\App\Http\Controllers\Api\SettingController::class, 'update']);
+        Route::post('/settings/test-email', [\App\Http\Controllers\Api\SettingController::class, 'testEmail'])->middleware('throttle:10,1');
     });
 
     // Audit log — matches /audit-logs frontend route's manage_settings gate
@@ -396,6 +425,20 @@ Route::middleware(['auth:sanctum', 'license'])->group(function () {
     // can see general reports without seeing financials, or vice versa).
     Route::middleware('permission:view_financial_reports')->group(function () {
         Route::get('/reports/financial-summary', [ReportController::class, 'financialSummary']);
+
+        // Balance sheet — viewing matches the /balance-sheet frontend route's
+        // view_financial_reports gate; entering lines and saving or deleting
+        // copies also needs manage_balance_sheet (accountants and admins).
+        Route::get('/balance-sheet', [BalanceSheetController::class, 'show']);
+        Route::get('/balance-sheet/snapshots', [BalanceSheetController::class, 'snapshots']);
+        Route::get('/balance-sheet/snapshots/{snapshot}', [BalanceSheetController::class, 'snapshot']);
+        Route::middleware('permission:manage_balance_sheet')->group(function () {
+            Route::post('/balance-sheet/items', [BalanceSheetController::class, 'storeItem']);
+            Route::put('/balance-sheet/items/{item}', [BalanceSheetController::class, 'updateItem']);
+            Route::delete('/balance-sheet/items/{item}', [BalanceSheetController::class, 'destroyItem']);
+            Route::post('/balance-sheet/snapshots', [BalanceSheetController::class, 'storeSnapshot']);
+            Route::delete('/balance-sheet/snapshots/{snapshot}', [BalanceSheetController::class, 'destroySnapshot']);
+        });
     });
 
     // EcoCash agent banking — matches /ecocash frontend route's view_reports gate

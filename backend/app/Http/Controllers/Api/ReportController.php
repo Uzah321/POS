@@ -9,6 +9,7 @@ use App\Models\Customer;
 use App\Models\ShiftEnd;
 use App\Models\Branch;
 use App\Support\OperatingCosts;
+use App\Support\StockValuation;
 use Barryvdh\DomPDF\Facade\Pdf;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
@@ -337,44 +338,19 @@ class ReportController extends BaseApiController
 
     /**
      * What the stock on hand cost and what it sells for at today's prices, per
-     * product id. Only stock there to sell counts: an active product whose stock
-     * is tracked, never a made-to-order item (its "stock" is only how many its
-     * ingredients could make) and never a balance below zero. A variant is
-     * valued at its own prices when it has them, as the till charges it. Every
-     * stock value and expected profit in this controller comes from here, so
-     * the Inventory page and each report tab agree.
+     * product id (StockValuation has the rules). Every stock value and expected
+     * profit in this controller comes from here, so the Inventory page, each
+     * report tab and the balance sheet agree.
      *
      * @return \Illuminate\Support\Collection<int, array{cost_value: float, selling_value: float, no_cost: bool, no_price: bool}>
      */
     private function stockValues(?int $branchId, ?string $businessType, ?int $warehouseId = null, ?int $categoryId = null): \Illuminate\Support\Collection
     {
-        $products = Product::query()
-            ->select('products.id')
-            ->where('products.is_active', true)
-            ->where('products.track_stock', true)
-            ->where('products.made_to_order', false)
-            ->when($branchId, fn($q) => $q->where('products.branch_id', $branchId))
+        $products = StockValuation::products($branchId)
             ->when($businessType, fn($q) => $this->scopeProductsToBusinessType($q, $businessType))
             ->when($categoryId, fn($q) => $q->where('products.category_id', $categoryId));
 
-        return DB::table('stocks')
-            ->join('products', 'products.id', '=', 'stocks.product_id')
-            ->leftJoin('product_variants', 'product_variants.id', '=', 'stocks.product_variant_id')
-            ->whereIn('stocks.product_id', $products)
-            ->when($warehouseId, fn($q) => $q->where('stocks.warehouse_id', $warehouseId))
-            ->groupBy('stocks.product_id', 'stocks.product_variant_id')
-            ->selectRaw('stocks.product_id, SUM(stocks.quantity) as qty,
-                MAX(COALESCE(NULLIF(product_variants.cost_price, 0), products.cost_price, 0)) as unit_cost,
-                MAX(COALESCE(NULLIF(product_variants.selling_price, 0), products.selling_price, 0)) as unit_price')
-            ->get()
-            ->filter(fn($row) => (float) $row->qty > 0)
-            ->groupBy('product_id')
-            ->map(fn($rows) => [
-                'cost_value'    => $rows->sum(fn($r) => (float) $r->qty * (float) $r->unit_cost),
-                'selling_value' => $rows->sum(fn($r) => (float) $r->qty * (float) $r->unit_price),
-                'no_cost'       => $rows->contains(fn($r) => (float) $r->unit_cost <= 0),
-                'no_price'      => $rows->contains(fn($r) => (float) $r->unit_price <= 0),
-            ]);
+        return StockValuation::byProduct($products, $warehouseId);
     }
 
     /**

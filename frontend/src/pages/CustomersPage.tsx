@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { customersApi } from '../api';
-import { Plus, Search, Edit, Trash2, Users, Loader2, X, WifiOff, Gift, Minus } from 'lucide-react';
+import { customersApi, loyaltyApi } from '../api';
+import { Plus, Search, Edit, Trash2, Users, Loader2, X, WifiOff, Gift, Mail } from 'lucide-react';
 import Pagination from '../components/ui/Pagination';
 import RowActionsMenu from '../components/ui/RowActionsMenu';
 import { useForm } from 'react-hook-form';
@@ -12,12 +12,16 @@ import { db, type LocalCustomer } from '../lib/db';
 import { useOfflineStore } from '../stores/offlineStore';
 import { useCurrencyStore } from '../stores/currencyStore';
 import BranchFilter from '../components/BranchFilter';
+import { useAuthStore } from '../stores/authStore';
+import { LOYALTY_EVENT_LABEL, LOYALTY_SOURCE_LABEL, requestKey } from '../lib/loyalty';
 
 const schema = z.object({
   name: z.string().min(1),
   email: z.string().email().optional().or(z.literal('')),
   phone: z.string().optional(),
   address: z.string().optional(),
+  date_of_birth: z.string().optional().nullable(),
+  loyalty_emails: z.boolean().default(true),
   credit_limit: z.coerce.number().min(0).default(0),
 });
 type FormData = z.infer<typeof schema>;
@@ -31,15 +35,18 @@ function CustomerModal({ customer, onClose }: { customer?: any; onClose: () => v
   const isOnline = useOfflineStore((s) => s.isOnline);
   const { register, handleSubmit, formState: { errors } } = useForm<FormData>({
     resolver: zodResolver(schema) as any,
-    defaultValues: customer || {},
+    defaultValues: customer
+      ? { ...customer, date_of_birth: customer.date_of_birth ? String(customer.date_of_birth).slice(0, 10) : '', loyalty_emails: customer.loyalty_emails !== false }
+      : { loyalty_emails: true },
   });
 
   const mutation = useMutation({
     mutationFn: async (d: FormData) => {
       try {
+        const body = { ...d, date_of_birth: d.date_of_birth || null };
         const r = customer
-          ? await customersApi.update(customer.id, d)
-          : await customersApi.create(d);
+          ? await customersApi.update(customer.id, body)
+          : await customersApi.create(body);
         const saved = r.data?.data ?? r.data;
         if (saved?.id) await db.customers.put(saved as LocalCustomer);
         return { offline: false };
@@ -109,10 +116,20 @@ function CustomerModal({ customer, onClose }: { customer?: any; onClose: () => v
             <label className="text-sm font-medium text-gray-700">Address</label>
             <input {...register('address')} className={field} />
           </div>
-          <div>
-            <label className="text-sm font-medium text-gray-700">Credit Limit</label>
-            <input type="number" step="0.01" {...register('credit_limit')} className={field} />
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div>
+              <label className="text-sm font-medium text-gray-700">Credit Limit</label>
+              <input type="number" step="0.01" {...register('credit_limit')} className={field} />
+            </div>
+            <div>
+              <label className="text-sm font-medium text-gray-700">Birthday</label>
+              <input type="date" {...register('date_of_birth')} className={field} />
+            </div>
           </div>
+          <label className="flex items-start gap-2 text-sm text-gray-700">
+            <input type="checkbox" {...register('loyalty_emails')} className="mt-0.5" />
+            <span>Send this customer loyalty emails <span className="block text-xs text-gray-400">Points earned, rewards ready, points about to expire — whichever Settings &gt; Loyalty turns on.</span></span>
+          </label>
           <div className="flex gap-3 pt-2">
             <button type="button" onClick={onClose} className="flex-1 border border-gray-300 text-gray-700 py-2.5 rounded-md text-sm font-medium hover:bg-gray-50">Cancel</button>
             <button type="submit" disabled={mutation.isPending} className="flex-1 bg-amber-500 hover:bg-amber-600 text-gray-900 font-semibold py-2.5 rounded-md text-sm flex items-center justify-center gap-2 disabled:opacity-60">
@@ -126,99 +143,168 @@ function CustomerModal({ customer, onClose }: { customer?: any; onClose: () => v
   );
 }
 
-const LOYALTY_TYPE_STYLE: Record<string, string> = {
-  earned: 'bg-emerald-50 text-emerald-700',
-  redeemed: 'bg-amber-50 text-amber-700',
-  adjusted: 'bg-blue-50 text-blue-700',
-  expired: 'bg-gray-100 text-gray-500',
+const NOTIFY_STYLE: Record<string, string> = {
+  sent: 'bg-emerald-50 text-emerald-700',
+  pending: 'bg-blue-50 text-blue-700',
+  skipped: 'bg-gray-100 text-gray-500',
+  failed: 'bg-red-50 text-red-700',
 };
 
+/** A customer's loyalty: balance and totals, the full ledger, the emails, joining, and adjustments by hand. */
 function LoyaltyModal({ customer, onClose }: { customer: any; onClose: () => void }) {
   const qc = useQueryClient();
-  const [redeemPoints, setRedeemPoints] = useState('');
+  const { hasPermission, hasRole } = useAuthStore();
+  const mayAdjust = hasRole('admin') || hasPermission('adjust_loyalty');
+  const { format: formatAmount } = useCurrencyStore();
+  const [page, setPage] = useState(1);
+  const [adjustPoints, setAdjustPoints] = useState('');
+  const [adjustSign, setAdjustSign] = useState<1 | -1>(1);
+  const [reason, setReason] = useState('');
+  const [key, setKey] = useState(requestKey);
 
-  const { data, isLoading } = useQuery({
-    queryKey: ['customer-loyalty', customer.id],
-    queryFn: () => customersApi.getLoyalty(customer.id).then(r => r.data?.data),
+  const { data, isLoading, isError } = useQuery({
+    queryKey: ['customer-loyalty', customer.id, page],
+    queryFn: () => loyaltyApi.profile(customer.id, { page, per_page: 15 }).then((r) => r.data?.data),
   });
+  const totals = data?.totals;
+  const ledger: any[] = data?.ledger?.data ?? [];
 
-  const balance = data?.balance ?? customer.loyalty_points ?? 0;
-  const transactions: any[] = data?.transactions ?? [];
-
-  const redeemMutation = useMutation({
-    mutationFn: (points: number) => customersApi.redeemLoyalty(customer.id, points),
-    onSuccess: () => {
-      toast.success('Points redeemed');
-      setRedeemPoints('');
-      qc.invalidateQueries({ queryKey: ['customer-loyalty', customer.id] });
-      qc.invalidateQueries({ queryKey: ['customers'] });
-    },
-    onError: (e: any) => toast.error(e.response?.data?.message ?? 'Failed to redeem points — check the local server is reachable'),
-  });
-
-  const handleRedeem = () => {
-    const n = parseInt(redeemPoints, 10);
-    if (!n || n <= 0) { toast.error('Enter a number of points to redeem'); return; }
-    if (n > balance) { toast.error('Not enough points'); return; }
-    redeemMutation.mutate(n);
+  const refresh = () => {
+    qc.invalidateQueries({ queryKey: ['customer-loyalty', customer.id] });
+    qc.invalidateQueries({ queryKey: ['customers'] });
   };
+
+  const enrol = useMutation({
+    mutationFn: () => loyaltyApi.enrol(customer.id),
+    onSuccess: (r) => { toast.success(r.data?.message ?? 'Enrolled'); refresh(); },
+    onError: (e: any) => toast.error(e?.response?.data?.message ?? 'Could not enrol'),
+  });
+
+  const adjust = useMutation({
+    mutationFn: () => loyaltyApi.adjust(customer.id, { points: adjustSign * (parseInt(adjustPoints, 10) || 0), reason: reason.trim(), request_key: key }),
+    onSuccess: (r) => {
+      toast.success(r.data?.message ?? 'Points adjusted');
+      setAdjustPoints(''); setReason(''); setKey(requestKey());
+      refresh();
+    },
+    onError: (e: any) => toast.error(e?.response?.data?.message ?? 'Could not adjust the points'),
+  });
+
+  const canAdjust = (parseInt(adjustPoints, 10) || 0) > 0 && reason.trim().length >= 3 && !adjust.isPending;
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">
-      <div className="bg-white rounded-lg w-full max-w-md shadow-2xl max-h-[85vh] flex flex-col">
-        <div className="flex items-center justify-between p-6 border-b flex-shrink-0">
+      <div className="bg-white rounded-lg w-full max-w-3xl shadow-2xl max-h-[90vh] flex flex-col">
+        <div className="flex items-start justify-between p-6 border-b flex-shrink-0 gap-4">
           <div>
-            <h2 className="text-lg font-bold flex items-center gap-2"><Gift size={18} className="text-amber-500" /> Loyalty — {customer.name}</h2>
-            <p className="text-sm text-gray-400 mt-0.5">Current balance: <span className="font-semibold text-amber-600">{balance} pts</span></p>
+            <h2 className="text-lg font-bold flex items-center gap-2"><Gift size={18} className="text-pink-500" /> Loyalty — {customer.name}</h2>
+            {data && (data.member
+              ? <p className="text-sm text-gray-500 mt-0.5">Member since {new Date(data.customer.loyalty_enrolled_at).toLocaleDateString()}{data.next_milestone ? ` · ${(data.next_milestone - totals.balance).toLocaleString()} points to the ${data.next_milestone.toLocaleString()} milestone` : ''}</p>
+              : <p className="text-sm text-gray-500 mt-0.5">Not a member of the loyalty programme yet.</p>)}
           </div>
-          <button type="button" onClick={onClose}><X size={20} className="text-gray-400" /></button>
-        </div>
-
-        <div className="p-6 border-b flex-shrink-0 space-y-3">
-          <label className="text-sm font-medium text-gray-700">Redeem points</label>
           <div className="flex items-center gap-2">
-            <input
-              type="number"
-              min={1}
-              max={balance}
-              value={redeemPoints}
-              onChange={(e) => setRedeemPoints(e.target.value)}
-              placeholder="Points to redeem"
-              className="flex-1 border border-gray-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-amber-500"
-            />
-            <button
-              type="button"
-              onClick={handleRedeem}
-              disabled={redeemMutation.isPending || balance === 0}
-              className="flex items-center gap-1.5 bg-amber-500 hover:bg-amber-600 text-gray-900 font-semibold px-4 py-2 rounded-md text-sm disabled:opacity-50"
-            >
-              {redeemMutation.isPending ? <Loader2 size={14} className="animate-spin" /> : <Minus size={14} />}
-              Redeem
-            </button>
+            {data && !data.member && (
+              <button type="button" onClick={() => enrol.mutate()} disabled={enrol.isPending} className="bg-pink-600 hover:bg-pink-700 text-white text-sm font-semibold px-4 py-2 rounded-md disabled:opacity-50 flex items-center gap-1.5">
+                {enrol.isPending && <Loader2 size={14} className="animate-spin" />} Enrol
+              </button>
+            )}
+            <button type="button" onClick={onClose} aria-label="Close"><X size={20} className="text-gray-400" /></button>
           </div>
         </div>
 
-        <div className="flex-1 overflow-y-auto p-6">
-          <p className="text-xs font-semibold text-gray-400 uppercase tracking-wide mb-3">History</p>
+        <div className="flex-1 overflow-y-auto p-6 space-y-6">
           {isLoading ? (
-            <div className="flex justify-center py-8"><Loader2 size={20} className="animate-spin text-amber-500" /></div>
-          ) : transactions.length === 0 ? (
-            <p className="text-sm text-gray-300 text-center py-8">No loyalty activity yet</p>
+            <div className="flex justify-center py-8"><Loader2 size={20} className="animate-spin text-pink-500" /></div>
+          ) : isError || !data ? (
+            <p className="text-sm text-red-600">Couldn't load this customer's points — check the connection to the server.</p>
           ) : (
-            <div className="space-y-2">
-              {transactions.map((t) => (
-                <div key={t.id} className="flex items-center justify-between text-sm border-b border-gray-50 pb-2">
-                  <div>
-                    <span className={`text-xs font-semibold px-2 py-0.5 rounded-full capitalize ${LOYALTY_TYPE_STYLE[t.type] ?? 'bg-gray-100 text-gray-500'}`}>{t.type}</span>
-                    {t.note && <span className="text-xs text-gray-400 ml-2">{t.note}</span>}
-                    <p className="text-xs text-gray-400 mt-0.5">{new Date(t.created_at).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })}</p>
+            <>
+              <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
+                {[
+                  ['Balance', totals.balance.toLocaleString(), data.balance_value != null ? `worth ${formatAmount(data.balance_value)}` : ''],
+                  ['Earned', totals.lifetime_earned.toLocaleString(), 'all time'],
+                  ['Redeemed', totals.lifetime_redeemed.toLocaleString(), 'all time'],
+                  ['Expired', totals.expired.toLocaleString(), ''],
+                  ['Adjusted', (totals.manual_adjustments > 0 ? '+' : '') + totals.manual_adjustments.toLocaleString(), 'by hand'],
+                ].map(([label, value, hint]) => (
+                  <div key={label} className="rounded-md border border-gray-100 bg-gray-50 px-3 py-2">
+                    <p className="text-xs text-gray-500">{label}</p>
+                    <p className="text-lg font-bold text-gray-900 tabular-nums">{value}</p>
+                    {hint && <p className="text-[11px] text-gray-400">{hint}</p>}
                   </div>
-                  <span className={`font-semibold ${t.type === 'earned' ? 'text-emerald-600' : t.type === 'redeemed' ? 'text-amber-600' : 'text-gray-600'}`}>
-                    {t.type === 'redeemed' ? '-' : '+'}{t.points} pts
-                  </span>
+                ))}
+              </div>
+
+              {data.expiring?.length > 0 && (
+                <p className="text-xs text-amber-700 bg-amber-50 border border-amber-200 rounded px-3 py-2">
+                  Expiring: {data.expiring.map((e: any) => `${Number(e.remaining_points).toLocaleString()} on ${new Date(e.expires_at).toLocaleDateString()}`).join(' · ')}
+                </p>
+              )}
+
+              {mayAdjust && data.member && (
+                <div className="rounded-md border border-gray-200 p-4 space-y-3">
+                  <p className="text-sm font-semibold text-gray-800">Adjust points</p>
+                  <div className="flex flex-wrap gap-2">
+                    <div className="flex rounded-md border border-gray-200 overflow-hidden">
+                      {([1, -1] as const).map((sign) => (
+                        <button key={sign} type="button" onClick={() => setAdjustSign(sign)} className={`px-3 py-2 text-sm font-semibold ${adjustSign === sign ? (sign > 0 ? 'bg-emerald-600 text-white' : 'bg-red-600 text-white') : 'bg-white text-gray-600'}`}>
+                          {sign > 0 ? 'Add' : 'Take away'}
+                        </button>
+                      ))}
+                    </div>
+                    <input inputMode="numeric" value={adjustPoints} onChange={(e) => setAdjustPoints(e.target.value.replace(/\D/g, ''))} placeholder="Points" className="w-28 border border-gray-300 rounded-md px-3 py-2 text-sm" />
+                    <input value={reason} onChange={(e) => setReason(e.target.value)} placeholder="Reason (required, kept on the ledger)" maxLength={255} className="flex-1 min-w-[200px] border border-gray-300 rounded-md px-3 py-2 text-sm" />
+                    <button type="button" onClick={() => adjust.mutate()} disabled={!canAdjust} className="bg-gray-900 text-white text-sm font-semibold px-4 py-2 rounded-md disabled:opacity-40 flex items-center gap-1.5">
+                      {adjust.isPending && <Loader2 size={14} className="animate-spin" />} Save
+                    </button>
+                  </div>
+                  <p className="text-xs text-gray-400">Recorded on the ledger with your name and the reason. A line is never edited afterwards — correct a mistake with another adjustment.</p>
                 </div>
-              ))}
-            </div>
+              )}
+
+              <div>
+                <p className="text-xs font-semibold text-gray-400 uppercase tracking-wide mb-2">Points ledger</p>
+                {ledger.length === 0 ? (
+                  <p className="text-sm text-gray-400 text-center py-6">No loyalty activity yet</p>
+                ) : (
+                  <div className="overflow-x-auto border border-gray-100 rounded-md">
+                    <table className="w-full text-sm min-w-[640px]">
+                      <thead className="bg-gray-50"><tr>{['Date', 'What', 'Receipt', 'Points', 'Balance', 'By', 'Reason'].map((h) => <th key={h} className="px-3 py-2 text-left text-xs font-semibold text-gray-500 uppercase">{h}</th>)}</tr></thead>
+                      <tbody className="divide-y divide-gray-100">
+                        {ledger.map((t) => (
+                          <tr key={t.id}>
+                            <td className="px-3 py-2 text-xs text-gray-500 whitespace-nowrap">{new Date(t.created_at).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })}</td>
+                            <td className="px-3 py-2">{LOYALTY_SOURCE_LABEL[t.source] ?? t.type}</td>
+                            <td className="px-3 py-2 font-mono text-xs text-gray-500">{t.reference ?? '—'}</td>
+                            <td className={`px-3 py-2 font-semibold tabular-nums ${t.points > 0 ? 'text-emerald-600' : 'text-red-600'}`}>{t.points > 0 ? '+' : ''}{Number(t.points).toLocaleString()}</td>
+                            <td className="px-3 py-2 tabular-nums text-gray-700">{Number(t.balance_before ?? 0).toLocaleString()} → {Number(t.balance_after).toLocaleString()}</td>
+                            <td className="px-3 py-2 text-xs text-gray-500">{t.user?.name ?? (t.source === 'expiry' || t.source === 'birthday' ? 'Automatic' : '—')}{t.branch?.name ? ` · ${t.branch.name}` : ''}</td>
+                            <td className="px-3 py-2 text-xs text-gray-500">{t.note ?? ''}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+                <Pagination page={page} lastPage={data.ledger?.last_page ?? 1} from={data.ledger?.from} to={data.ledger?.to} total={data.ledger?.total} onPageChange={setPage} />
+              </div>
+
+              {data.notifications?.length > 0 && (
+                <div>
+                  <p className="text-xs font-semibold text-gray-400 uppercase tracking-wide mb-2 flex items-center gap-1"><Mail size={12} /> Emails</p>
+                  <div className="space-y-1">
+                    {data.notifications.map((n: any) => (
+                      <div key={n.id} className="flex flex-wrap items-center gap-2 text-sm">
+                        <span className={`text-xs font-semibold px-2 py-0.5 rounded-full capitalize ${NOTIFY_STYLE[n.status] ?? ''}`}>{n.status}</span>
+                        <span className="text-gray-700">{LOYALTY_EVENT_LABEL[n.event] ?? n.event}</span>
+                        <span className="text-xs text-gray-400">{new Date(n.created_at).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })}</span>
+                        {n.reason && <span className="text-xs text-gray-400">— {n.reason}</span>}
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </>
           )}
         </div>
       </div>
@@ -343,9 +429,9 @@ export default function CustomersPage() {
                         type="button"
                         onClick={() => setLoyaltyCustomer(c)}
                         className="flex items-center gap-1 text-amber-600 font-medium hover:text-amber-700 hover:underline"
-                        title="View loyalty history / redeem points"
+                        title="Loyalty points, history and emails"
                       >
-                        <Gift size={12} /> {c.loyalty_points || 0} pts
+                        <Gift size={12} /> {c.loyalty_enrolled_at || c.loyalty_points ? `${Number(c.loyalty_points || 0).toLocaleString()} pts` : <span className="text-gray-400 font-normal">Not a member</span>}
                       </button>
                     </td>
                     <td className="px-4 py-3 text-sm text-gray-600">{formatAmount(parseFloat(c.balance || 0))}</td>

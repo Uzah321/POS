@@ -365,6 +365,8 @@ export interface ReceiptData {
   show?: Partial<ReceiptShow>;
   /** Opens the cash drawer as the bill prints (drawerOpensFor: a cash sale, with Hardware → Cash Drawer on). */
   openDrawer?: boolean;
+  /** The customer's loyalty points on this sale (the sale reply's `loyalty`), printed under the payment. */
+  loyalty?: { name: string; earned: number; redeemed: number; balance: number };
 }
 
 export type ReceiptPrintMode = 'browser' | 'webusb' | 'webbluetooth' | 'system' | 'rawbt' | 'none';
@@ -538,8 +540,27 @@ export function buildReceiptDataFromSale(sale: any, options: BuildReceiptOptions
     recGn: options.recGn,
     rec68: options.rec68,
     openDrawer: options.openDrawer,
+    loyalty: receiptLoyalty(sale?.loyalty),
     ...fiscalFields(sale?.fiscal_receipt),
   };
+}
+
+/** The receipt's loyalty block: for a member, or a sale that earned or used points. */
+function receiptLoyalty(l: any): ReceiptData['loyalty'] {
+  if (!l || !(l.member || l.earned || l.redeemed)) return undefined;
+  return { name: String(l.programme_name || 'Loyalty points'), earned: Number(l.earned) || 0, redeemed: Number(l.redeemed) || 0, balance: Number(l.balance) || 0 };
+}
+
+/** The loyalty block as HTML rows, for the receipt layouts. */
+function loyaltyRows(d: ReceiptData): string {
+  const l = d.loyalty;
+  if (!l) return '';
+  const esc = (t: string) => t.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c] as string));
+  return `<div class="divider"></div>
+<div class="bold">${esc(l.name)}</div>
+${l.redeemed ? `<div class="row"><span>Points used</span><span class="v">-${l.redeemed}</span></div>` : ''}
+${l.earned ? `<div class="row"><span>Points earned</span><span class="v">+${l.earned}</span></div>` : ''}
+<div class="row"><span>Points balance</span><span class="v">${l.balance}</span></div>`;
 }
 
 /** The fiscal block's fields from a sale's / refund's fiscal_receipt (ZIMRA direct or GoFiscal). */
@@ -724,6 +745,12 @@ function buildEscPosReceipt(d: ReceiptData, logo: Uint8Array | null = null, W = 
   if (v.tendered) {
     if (d.amountTendered !== undefined) parts.push(line(pad('TENDERED', cur(d.amountTendered))));
     if (d.change !== undefined && d.change >= 0) parts.push(line(pad('CHANGE', cur(d.change))));
+  }
+  if (d.loyalty) {
+    parts.push(divider('-', W), line(d.loyalty.name.toUpperCase()));
+    if (d.loyalty.redeemed) parts.push(line(pad('Points used', `-${d.loyalty.redeemed}`)));
+    if (d.loyalty.earned) parts.push(line(pad('Points earned', `+${d.loyalty.earned}`)));
+    parts.push(line(pad('Points balance', String(d.loyalty.balance))), divider('-', W));
   }
   if (v.itemCount) parts.push(line(pad('ITEM#', String(itemCount))));
 
@@ -1404,6 +1431,7 @@ ${v.tax ? `
 <div class="row bold"><span>TOTAL</span><span class="v">${cur(gross)}</span></div>
 ${v.tendered && d.amountTendered !== undefined ? `<div class="row"><span>TENDERED</span><span class="v">${cur(d.amountTendered)}</span></div>` : ''}
 ${v.tendered && d.change !== undefined && d.change >= 0 ? `<div class="row"><span>CHANGE</span><span class="v">${cur(d.change)}</span></div>` : ''}
+${loyaltyRows(d)}
 ${v.itemCount ? `<div class="row"><span>ITEMS</span><span class="v">${itemCount}</span></div>` : ''}
 ${v.payment ? `<div class="bold">Payment</div>
 <div class="divider"></div>
@@ -1471,6 +1499,7 @@ ${vatRows}
 ${v.payment ? `<div>${d.paymentMethod.replace(/_/g,' ').toUpperCase()}</div>` : ''}
 ${v.tendered && d.amountTendered !== undefined ? `<div class="row"><span>Cash</span><span class="v">${cur(d.amountTendered)}</span></div>` : ''}
 ${v.tendered && d.change !== undefined && d.change >= 0 ? `<div class="row"><span>Change</span><span class="v">${cur(d.change)}</span></div>` : ''}
+${loyaltyRows(d)}
 ${v.cashier ? `<div>Cashier: ${d.cashier}</div>` : ''}
 <div class="divider"></div>
 ${v.footer ? `<div class="center">${d.footer ?? 'Thank you!'}</div>` : ''}
@@ -1496,6 +1525,7 @@ ${vatRows}
 <div class="row bold"><span>TOTAL</span><span class="v">${cur(d.total * rateNum)}</span></div>
 ${v.tendered && d.amountTendered !== undefined ? `<div class="row"><span>Paid</span><span class="v">${cur(d.amountTendered)}</span></div>` : ''}
 ${v.tendered && d.change !== undefined && d.change >= 0 ? `<div class="row"><span>Change</span><span class="v">${cur(d.change)}</span></div>` : ''}
+${loyaltyRows(d)}
 <div class="divider"></div>
 ${v.footer ? `<div class="center">${d.footer ?? 'Thank you!'}</div>` : ''}
 </body></html>`;

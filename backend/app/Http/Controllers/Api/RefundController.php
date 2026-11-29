@@ -7,6 +7,7 @@ use App\Models\Refund;
 use App\Models\RefundItem;
 use App\Models\Sale;
 use App\Models\Stock;
+use App\Services\Loyalty\LoyaltyService;
 use App\Services\Zimra\FiscalSubmissionService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -114,6 +115,10 @@ class RefundController extends BaseApiController
                 'amount_paid' => $sale->amount_paid - $totalRefund,
             ]);
 
+            // Points the sale was paid with go back to the customer, and points
+            // it earned come off, in step with how much of it is now refunded.
+            $loyalty = app(LoyaltyService::class)->reverseForRefund($refund, $sale, $request->user());
+
             $refund->load('items.saleItem.product', 'sale');
 
             // See SaleController::store() for why this never throws into the
@@ -127,10 +132,10 @@ class RefundController extends BaseApiController
                 Log::error('Failed to prepare ZIMRA credit note for refund', ['refund_id' => $refund->id, 'error' => $e->getMessage()]);
             }
 
-            return [$refund, $fiscalReceipt];
+            return [$refund, $fiscalReceipt, $loyalty];
         });
 
-        [$refund, $fiscalReceipt] = $result;
+        [$refund, $fiscalReceipt, $loyalty] = $result;
 
         // The refund comes straight off the dashboard's sales figures
         $this->bustDashboardCache($refund->sale->branch_id);
@@ -146,6 +151,9 @@ class RefundController extends BaseApiController
 
         $payload = $refund->toArray();
         $payload['fiscal_receipt'] = app(FiscalSubmissionService::class)->summary($fiscalReceipt);
+        // points_returned / value_returned: what went back onto the customer's
+        // points — that part of the refund isn't paid out in cash.
+        $payload['loyalty'] = $loyalty;
 
         return $this->success($payload, 'Refund processed', 201);
     }

@@ -15,6 +15,8 @@ import { useKitchenStations } from '../hooks/useKitchenStations';
 import { companyLogo } from '../lib/companyLogo';
 import { usePrinterReconnect } from '../hooks/usePrinterReconnect';
 import { broadcastCart } from '../lib/hardware/customerDisplay';
+import LoyaltyCheckoutPanel, { type LoyaltyRedeem } from '../components/pos/LoyaltyCheckoutPanel';
+import { loyaltyEnabled, paidWithPoints } from '../lib/loyalty';
 import { useScaleReading, getScaleReading, toKg, ensureScalesAutoConnected, type ScaleDevice } from '../lib/hardware/scale';
 import { db } from '../lib/db';
 import { offlineMutate } from '../lib/offlineMutation';
@@ -44,6 +46,8 @@ const APP_VERSION = '1.2.0';
 import toast from 'react-hot-toast';
 
 const SHORTCUTS = 'F2 Search · F4 Qty (type it first) · F5 Clear · F8 Hold · F9 or F10 Pay · in Pay: 1/2/3 Cash/Card/Mobile, Enter to process';
+
+const NO_POINTS: LoyaltyRedeem = { points: 0, value: 0 };
 
 const PAYMENT_METHODS = [
   { value: 'cash', label: 'Cash', icon: Banknote, activeClass: 'bg-emerald-600 border-emerald-600 text-white shadow-md shadow-emerald-200' },
@@ -602,7 +606,9 @@ export default function POSPage() {
   const [saleRefs] = useState(() => new SaleRefKeeper());
 
   const saleMutation = useMutation({
-    mutationFn: (payload: object) => offlineMutate(() => salesApi.create(payload), 'sales', 'create', payload as Record<string, unknown>),
+    mutationFn: (payload: object) => paidWithPoints(payload)
+      ? salesApi.create(payload).then((data) => ({ data: data as typeof data | null, offline: false }))
+      : offlineMutate(() => salesApi.create(payload), 'sales', 'create', payload as Record<string, unknown>),
     onSuccess: (result, variables) => {
       // Saved, or queued with its name to send later: the next sale is a new one.
       saleRefs.done();
@@ -784,7 +790,7 @@ export default function POSPage() {
   // "Pay & Close Tab" — syncs any last unsynced lines, takes payment, and
   // settles the table's open Sale (SaleController::closeTab), freeing the table.
   const closeTabMutation = useMutation({
-    mutationFn: async (vars: { saleId: number; unsyncedItems: CartItem[]; payments: Array<{ method: string; amount: number }> }) => {
+    mutationFn: async (vars: { saleId: number; unsyncedItems: CartItem[]; payments: Array<{ method: string; amount: number; points?: number }>; customerId: number | null }) => {
       if (vars.unsyncedItems.length > 0) {
         await salesApi.addItems(vars.saleId, {
           items: vars.unsyncedItems.map((i) => ({
@@ -798,7 +804,13 @@ export default function POSPage() {
           })),
         });
       }
-      return salesApi.closeTab(vars.saleId, { payments: vars.payments });
+      const till = useCurrencyStore.getState().activeCurrency;
+      return salesApi.closeTab(vars.saleId, {
+        payments: vars.payments,
+        currency_code: till?.code ?? 'USD',
+        exchange_rate: till?.exchange_rate ?? 1,
+        ...(vars.customerId ? { customer_id: vars.customerId } : {}),
+      });
     },
     onSuccess: (result, vars) => {
       const sale = (result as any).data?.data;
@@ -1015,22 +1027,25 @@ export default function POSPage() {
       return;
     }
 
-    let paymentsPayload: Array<{method: string; amount: number}>;
+    // Points pay their part first (the server prices them); the rest is paid as usual.
+    const pointsLine = pointsUsd > 0 ? [{ method: 'loyalty_points', points: loyaltyRedeem.points, amount: pointsUsd }] : [];
+    let paymentsPayload: Array<{method: string; amount: number; points?: number}>;
     if (isSplitPayment) {
-      if (splitPayments.length === 0) { toast.error('Add at least one payment'); return; }
+      if (splitPayments.length === 0 && payDue > 0) { toast.error('Add at least one payment'); return; }
       // Amounts here are typed by the cashier in the active currency (same as
       // "Cash Tendered" and the note buttons) — compare against totalDue, and
       // convert back to the base currency (USD) before sending, same as every
       // other payment amount the backend receives.
       const splitTotal = splitPayments.reduce((s, p) => s + parseFloat(p.amount || '0'), 0);
-      if (Math.abs(splitTotal - totalDue) > 0.01) { toast.error(`Split payments (${fmtActive(splitTotal)}) must equal total (${fmtActive(totalDue)})`); return; }
-      paymentsPayload = splitPayments.map(p => ({ method: p.method, amount: parseFloat(p.amount) / exchangeRate }));
+      if (Math.abs(splitTotal - payDue) > 0.01) { toast.error(`Split payments (${fmtActive(splitTotal)}) must equal ${pointsUsd > 0 ? 'what the points leave' : 'total'} (${fmtActive(payDue)})`); return; }
+      paymentsPayload = [...pointsLine, ...splitPayments.map(p => ({ method: p.method, amount: parseFloat(p.amount) / exchangeRate }))];
     } else {
-      if (paymentMethod === 'cash' && (!cashTendered || parseFloat(cashTendered) < totalDue)) {
+      if (paymentMethod === 'cash' && payDue > 0 && (!cashTendered || parseFloat(cashTendered) < payDue)) {
         toast.error('Enter cash amount — must cover the total');
         return;
       }
-      paymentsPayload = [{ method: paymentMethod, amount: cart.total() }];
+      const rest = Math.max(0, cart.total() - pointsUsd);
+      paymentsPayload = [...pointsLine, ...(rest > 0.0000005 || pointsLine.length === 0 ? [{ method: paymentMethod, amount: rest }] : [])];
     }
 
     // Capture snapshot BEFORE clearing — allows immediate cart reset without freezing
@@ -1046,7 +1061,7 @@ export default function POSPage() {
       subtotal: cart.subtotal(),
       tax: cart.taxTotal(),
       total: cart.total(),
-      totalDue,
+      totalDue: payDue,
       discount: cart.discount,
       paymentMethod: isSplitPayment ? 'split' : paymentMethod,
       cashTendered,
@@ -1064,11 +1079,13 @@ export default function POSPage() {
     if (cart.openSaleId) {
       const unsyncedItems = snap.items.filter((i) => !i.synced_to_tab);
       const openSaleId = cart.openSaleId;
+      const customerId = cart.customerId;
       cart.newTicket();
       setCashTendered('');
       setSplitPayments([]);
       setIsSplitPayment(false);
-      closeTabMutation.mutate({ saleId: openSaleId, unsyncedItems, payments: paymentsPayload });
+      setLoyaltyRedeem(NO_POINTS);
+      closeTabMutation.mutate({ saleId: openSaleId, unsyncedItems, payments: paymentsPayload, customerId });
       return;
     }
 
@@ -1091,6 +1108,9 @@ export default function POSPage() {
         discount_value: i.discount > 0 ? lineDiscount(i) : 0,
       })),
       payments: paymentsPayload,
+      // The currency the till took the payment in, so cash is counted per currency at cash-up.
+      currency_code: activeCurrency?.code ?? 'USD',
+      exchange_rate: activeCurrency?.exchange_rate ?? 1,
       discount_value: snap.discount,
       notes: cart.note,
     };
@@ -1100,6 +1120,7 @@ export default function POSPage() {
     setCashTendered('');
     setSplitPayments([]);
     setIsSplitPayment(false);
+    setLoyaltyRedeem(NO_POINTS);
 
     // A retry of an order put back after an error keeps its name (same payload).
     saleMutation.mutate({ ...salePayload, client_ref: saleRefs.refFor(salePayload) });
@@ -1232,11 +1253,17 @@ export default function POSPage() {
   // moment a non-USD currency is active.
   // Rounded to cents: prices are kept in USD to 6 decimals, so R28.50 at R17/$
   // comes back as R28.500007 — exact cash (R28.50) would count as short.
+  // The customer's loyalty points paying part of this sale (Pay window).
+  const loyaltyOn = loyaltyEnabled(storeSettings);
+  const [loyaltyRedeem, setLoyaltyRedeem] = useState<LoyaltyRedeem>(NO_POINTS);
   const total = cart.total();
   const exchangeRate = activeCurrency?.exchange_rate ?? 1;
   const totalDue = Math.round(total * exchangeRate * 100) / 100;
-  const change = paymentMethod === 'cash' && parseFloat(cashTendered) > totalDue
-    ? parseFloat(cashTendered) - totalDue : 0;
+  // Loyalty points paid with come off first; cash, card or a split pays what's left (payDue).
+  const pointsUsd = loyaltyOn && cart.customerId ? loyaltyRedeem.value : 0;
+  const payDue = pointsUsd > 0 ? Math.max(0, Math.round((total - pointsUsd) * exchangeRate * 100) / 100) : totalDue;
+  const change = paymentMethod === 'cash' && parseFloat(cashTendered) > payDue
+    ? parseFloat(cashTendered) - payDue : 0;
   const fmtActive = (n: number) => `${activeCurrency?.symbol ?? '$'}${(Number.isFinite(n) ? n : 0).toFixed(2)}`;
 
   // Keypad for Cash Tendered. Every change first pushes the previous value so "Undo" can step back.
@@ -1252,7 +1279,7 @@ export default function POSPage() {
     push();
     if (key === 'clear') setCashTendered('');
     else if (key === 'back') setCashTendered(cur.slice(0, -1));
-    else if (key === 'exact') setCashTendered(totalDue > 0 ? totalDue.toFixed(2) : '');
+    else if (key === 'exact') setCashTendered(payDue > 0 ? payDue.toFixed(2) : '');
     else if (key === '.') { if (!cur.includes('.')) setCashTendered((cur || '0') + '.'); }
     else if (!/\.\d{2}$/.test(cur)) setCashTendered(cur + key);
   };
@@ -1324,7 +1351,7 @@ export default function POSPage() {
   const runSale = (): boolean => {
     if (!readyToSell) return false;
     const { paymentMethod: method, cashTendered: tendered, isSplitPayment: split } = useCartStore.getState();
-    const changeDue = !split && method === 'cash' ? Math.max(0, (parseFloat(tendered) || 0) - totalDue) : null;
+    const changeDue = !split && method === 'cash' ? Math.max(0, (parseFloat(tendered) || 0) - payDue) : null;
     handleProcessSale();
     if (useCartStore.getState().items.length > 0) return false;
     setLastChange(changeDue);
@@ -1361,7 +1388,7 @@ export default function POSPage() {
   // The order panel's keypad (a slim amount row, then 4 rows of digits and an action key),
   // kept short so the order's lines get the room; min-height for Chrome before 79, which ignores clamp().
   const PAD_H = 'clamp(210px, 30vh, 300px)';
-  const canProcess = !(cart.items.length === 0 || saleMutation.isPending || closeTabMutation.isPending || needsRegisterSelection || (needsWaiter && !cart.waiterId) || (!isSplitPayment && paymentMethod === 'cash' && (!cashTendered || parseFloat(cashTendered) < totalDue)));
+  const canProcess = !(cart.items.length === 0 || saleMutation.isPending || closeTabMutation.isPending || needsRegisterSelection || (needsWaiter && !cart.waiterId) || (!isSplitPayment && paymentMethod === 'cash' && payDue > 0 && (!cashTendered || parseFloat(cashTendered) < payDue)));
 
   // The till's order controls, shown in the top bar (AppLayout's slot) beside its other buttons.
   const showAddToTab = cart.orderType === 'sit_in' && cart.items.some((i) => !i.synced_to_tab);
@@ -1715,12 +1742,28 @@ export default function POSPage() {
           <div className="flex items-center gap-3 px-1 pb-3">
             <div className="mr-auto">
               <p className="text-[12px] font-semibold uppercase tracking-wide text-slate-500">Amount due</p>
-              <p className="text-[32px] font-bold tabular-nums leading-tight" style={{ color: NAVY }}>{fmtActive(totalDue)}</p>
+              <p className="text-[32px] font-bold tabular-nums leading-tight" style={{ color: NAVY }}>{fmtActive(payDue)}</p>
+              {pointsUsd > 0 && <p className="text-[12px] font-semibold text-emerald-700">{fmtActive(totalDue)} less {loyaltyRedeem.points.toLocaleString()} points</p>}
             </div>
             <button type="button" onClick={() => setShowPay(false)} aria-label="Close" className="w-11 h-11 flex items-center justify-center rounded-xl text-slate-400 hover:text-slate-700 hover:bg-slate-100 touch-manipulation">
               <X size={22} />
             </button>
           </div>
+
+          {loyaltyOn && (
+            <div className="mb-2">
+              <LoyaltyCheckoutPanel
+                total={total}
+                branchId={user?.branch?.id ?? null}
+                customerId={cart.customerId}
+                customerName={cart.customerName}
+                onCustomer={(id, name) => cart.setCustomer(id, name)}
+                redeem={loyaltyRedeem}
+                onRedeem={setLoyaltyRedeem}
+                format={formatCurrency}
+              />
+            </div>
+          )}
 
           <div className="grid grid-cols-4 gap-2 mb-2">
             {PAYMENT_METHODS.map(({ value, label, icon: Icon }, idx) => {
@@ -1765,7 +1808,7 @@ export default function POSPage() {
               ))}
               {(() => {
                 const paid = splitPayments.reduce((s,p) => s + parseFloat(p.amount||'0'), 0);
-                const remaining = totalDue - paid;
+                const remaining = payDue - paid;
                 return (
                   <>
                     {remaining !== 0 && <div className={`text-xs text-right font-semibold ${remaining > 0 ? 'text-amber-600' : 'text-emerald-600'}`}>{remaining > 0 ? `Remaining: ${fmtActive(remaining)}` : `Over by: ${fmtActive(-remaining)}`}</div>}
@@ -1782,8 +1825,8 @@ export default function POSPage() {
                 <span className="flex flex-col leading-tight">
                   <span className="text-[12px] font-medium text-slate-500 uppercase tracking-wide">Cash tendered</span>
                   {cashTendered && (
-                    <span className={`text-[11px] font-semibold ${change > 0 ? 'text-emerald-600' : parseFloat(cashTendered) < totalDue ? 'text-amber-600' : 'text-slate-500'}`}>
-                      {parseFloat(cashTendered) < totalDue ? `Short by ${fmtActive(totalDue - parseFloat(cashTendered))}` : `Change: ${fmtActive(change)}`}
+                    <span className={`text-[11px] font-semibold ${change > 0 ? 'text-emerald-600' : parseFloat(cashTendered) < payDue ? 'text-amber-600' : 'text-slate-500'}`}>
+                      {parseFloat(cashTendered) < payDue ? `Short by ${fmtActive(payDue - parseFloat(cashTendered))}` : `Change: ${fmtActive(change)}`}
                     </span>
                   )}
                 </span>

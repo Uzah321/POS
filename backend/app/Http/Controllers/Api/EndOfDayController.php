@@ -3,14 +3,14 @@
 namespace App\Http\Controllers\Api;
 
 use App\Models\Branch;
+use App\Models\Currency;
 use App\Models\EndOfDay;
 use App\Models\Sale;
 use App\Models\HeldSale;
-use App\Models\SaleItem;
-use App\Models\ShiftEnd;
+use App\Services\DayEnd\DayEndReport;
 use App\Services\Zimra\FiscalSubmissionService;
-use App\Support\OperatingCosts;
 use Illuminate\Http\Request;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 
 use function Illuminate\Support\defer;
@@ -33,93 +33,30 @@ class EndOfDayController extends BaseApiController
             : ($user->branch_id ?? Branch::where('is_main', true)->value('id') ?? Branch::orderBy('id')->value('id'));
     }
 
-    /** GET /end-of-day/summary — live preview for manager */
+    public function __construct(private DayEndReport $report) {}
+
+    /** GET /end-of-day/summary — the day's figures on the Day End page (a closed day as it was closed). */
     public function summary(Request $request): \Illuminate\Http\JsonResponse
     {
+        $request->validate(['date' => 'nullable|date']);
         $branchId = $this->dayEndBranchId($request);
-        $date     = $request->date ?? now()->toDateString();
+        $date     = $request->filled('date') ? Carbon::parse($request->date)->toDateString() : now()->toDateString();
 
-        $sales = Sale::revenueCounted()
-            ->when($branchId, fn($q) => $q->where('branch_id', $branchId))
-            ->whereDate('completed_at', $date)
-            ->with('payments')
-            ->get();
-
-        $cashSales = 0; $cardSales = 0; $mobileSales = 0; $otherSales = 0;
-        foreach ($sales as $sale) {
-            foreach ($sale->payments as $p) {
-                match ($p->method) {
-                    'cash'         => $cashSales  += $p->amount,
-                    'card'         => $cardSales  += $p->amount,
-                    'mobile_money' => $mobileSales += $p->amount,
-                    default        => $otherSales += $p->amount,
-                };
-            }
-        }
-
-        $costs = OperatingCosts::forPeriod($branchId ? (int) $branchId : null, $date, $date);
-
-        // ->sum()/->value() bypass Eloquent's decimal casts (they don't hydrate a model), so
-        // Postgres returns these as numeric strings — cast explicitly or they'll render as $0.00.
-        $totalRefunds = (float) DB::table('refunds')
-            ->join('sales', 'sales.id', '=', 'refunds.sale_id')
-            ->where('refunds.status', 'completed')
-            ->when($branchId, fn($q) => $q->where('sales.branch_id', $branchId))
-            ->whereDate('refunds.completed_at', $date)
-            ->sum('refunds.amount');
-
-        $totalSales  = $sales->sum('total');
-        $cogs        = (float) (SaleItem::whereIn('sale_id', $sales->pluck('id'))
-            ->selectRaw('SUM(cost_price * quantity) as total')->value('total') ?? 0);
-        $grossProfit = $totalSales - $cogs;
-        $netProfit   = $grossProfit - $costs['total'];
-        $netRevenue  = $totalSales - $totalRefunds - $costs['total'];
-
-        // Per-cashier breakdown
-        $cashierBreakdown = Sale::revenueCounted()
-            ->when($branchId, fn($q) => $q->where('branch_id', $branchId))
-            ->whereDate('completed_at', $date)
-            ->with('cashier:id,name,username')
-            ->groupBy('user_id')
-            ->selectRaw('user_id, COUNT(*) as transactions, SUM(total) as revenue')
-            ->get()
-            ->map(function ($row) {
-                $row->transactions = (int) $row->transactions;
-                $row->revenue = (float) $row->revenue;
-                return $row;
-            });
-
-        // Shift-end reconciliations closed during this day, for this branch —
-        // lets the manager cross-check declared cash against each cashier's shift before closing the day.
-        $shiftEnds = ShiftEnd::with('user:id,name,username')
-            ->when($branchId, fn($q) => $q->where('branch_id', $branchId))
-            ->whereDate('shift_end', $date)
-            ->get();
-
-        return $this->success([
-            'date'               => $date,
-            'branch'             => $branchId ? Branch::find($branchId, ['id', 'name']) : null,
-            'total_sales'        => $totalSales,
-            'total_transactions' => $sales->count(),
-            'cash_sales'         => $cashSales,
-            'card_sales'         => $cardSales,
-            'mobile_money_sales' => $mobileSales,
-            'other_sales'        => $otherSales,
-            // Cash that should be in the drawer: cash taken minus cash refunded.
-            'expected_cash'      => $cashSales - $totalRefunds,
-            'total_expenses'     => $costs['expenses'],
-            'total_salaries'     => $costs['salaries'],
-            'total_rent_paid'    => $costs['rent'],
-            'total_deductions'   => $costs['total'],
-            'total_refunds'      => $totalRefunds,
-            'cogs'               => $cogs,
-            'gross_profit'       => $grossProfit,
-            'net_profit'         => $netProfit,
-            'net_revenue'        => $netRevenue,
-            'cashier_breakdown'  => $cashierBreakdown,
-            'shift_ends'         => $shiftEnds,
-            'fiscal_days'        => $branchId ? app(FiscalSubmissionService::class)->dayStatusForBranch((int) $branchId) : [],
+        return $this->success($this->report->figures($branchId, $date) + [
+            'fiscal_days' => $branchId ? app(FiscalSubmissionService::class)->dayStatusForBranch((int) $branchId) : [],
         ]);
+    }
+
+    /**
+     * GET /end-of-day/report — the same figures with the lines behind them
+     * (every sale, what sold, refunds, expenses), for the PDF and Excel
+     * downloads.
+     */
+    public function report(Request $request): \Illuminate\Http\JsonResponse
+    {
+        $request->validate(['date' => 'required|date']);
+
+        return $this->success($this->report->figures($this->dayEndBranchId($request), Carbon::parse($request->date)->toDateString(), true));
     }
 
     /** POST /end-of-day — manager submits EOD */
@@ -129,7 +66,10 @@ class EndOfDayController extends BaseApiController
             'branch_id'    => 'nullable|exists:branches,id',
             'report_date'  => 'required|date',
             'opening_cash' => 'required|numeric|min:0',
-            'actual_cash'  => 'required|numeric|min:0',
+            // Cash counted in each currency (code => amount). Older tills send one total in USD instead.
+            'counts'       => 'nullable|array',
+            'counts.*'     => 'numeric|min:0|max:1000000000',
+            'actual_cash'  => 'required_without:counts|nullable|numeric|min:0',
             'notes'        => 'nullable|string|max:1000',
         ]);
 
@@ -142,59 +82,46 @@ class EndOfDayController extends BaseApiController
             return $this->error("You can only close your own branch's day.", 403);
         }
         $data['branch_id'] = $branchId;
+        $data['report_date'] = Carbon::parse($data['report_date'])->toDateString();
 
         // Prevent duplicate EOD for same branch+date
-        if (EndOfDay::where('branch_id', $data['branch_id'])->where('report_date', $data['report_date'])->exists()) {
+        if (EndOfDay::where('branch_id', $data['branch_id'])->whereDate('report_date', $data['report_date'])->exists()) {
             return $this->error('End of day report already submitted for this date.', 422);
         }
 
-        $sales = Sale::revenueCounted()
-            ->where('branch_id', $data['branch_id'])
-            ->whereDate('completed_at', $data['report_date'])
-            ->with('payments')->get();
-
-        $cashSales = 0; $cardSales = 0; $mobileSales = 0; $otherSales = 0;
-        foreach ($sales as $sale) {
-            foreach ($sale->payments as $p) {
-                match ($p->method) {
-                    'cash'         => $cashSales  += $p->amount,
-                    'card'         => $cardSales  += $p->amount,
-                    'mobile_money' => $mobileSales += $p->amount,
-                    default        => $otherSales += $p->amount,
-                };
-            }
-        }
-
-        $totalRefunds = DB::table('refunds')
-            ->join('sales', 'sales.id', '=', 'refunds.sale_id')
-            ->where('refunds.status', 'completed')
-            ->where('sales.branch_id', $data['branch_id'])
-            ->whereDate('refunds.completed_at', $data['report_date'])
-            ->sum('refunds.amount');
-        $costs = OperatingCosts::forPeriod((int) $data['branch_id'], $data['report_date'], $data['report_date']);
+        // The same figures the page showed (the day isn't closed yet, so all of it), against the count.
+        $counts = isset($data['counts'])
+            ? collect($data['counts'])->mapWithKeys(fn ($v, $code) => [strtoupper((string) $code) => (float) $v])->only(Currency::pluck('code')->all())->all()
+            : null;
+        $day = $this->report->figures($branchId, $data['report_date'], false, $counts);
+        $data['actual_cash'] = $counts !== null ? $day['counted_cash'] : (float) $data['actual_cash'];
 
         // "Opening cash" is the float for the NEXT day, so it isn't part of today's expected cash.
-        $expectedCash = $cashSales - $totalRefunds;
+        $expectedCash = $day['expected_cash'];
         $difference   = $data['actual_cash'] - $expectedCash;
 
-        [$eod, $clearedOrders] = DB::transaction(function () use ($data, $request, $cashSales, $cardSales, $mobileSales, $otherSales, $sales, $totalRefunds, $costs, $expectedCash, $difference) {
+        [$eod, $clearedOrders] = DB::transaction(function () use ($data, $request, $day, $expectedCash, $difference) {
             $eod = EndOfDay::create([
                 'branch_id'            => $data['branch_id'],
                 'user_id'              => $request->user()->id,
                 'report_date'          => $data['report_date'],
                 'opening_cash'         => $data['opening_cash'],
-                'cash_sales'           => $cashSales,
-                'card_sales'           => $cardSales,
-                'mobile_money_sales'   => $mobileSales,
-                'other_sales'          => $otherSales,
-                'total_sales'          => $sales->sum('total'),
-                'total_refunds'        => $totalRefunds,
-                'total_expenses'       => $costs['expenses'],
-                'total_salaries'       => $costs['salaries'],
-                'total_rent_paid'      => $costs['rent'],
+                'cash_sales'           => $day['cash_sales'],
+                'card_sales'           => $day['card_sales'],
+                'mobile_money_sales'   => $day['mobile_money_sales'],
+                'other_sales'          => $day['other_sales'],
+                'points_sales'         => $day['points_sales'],
+                'total_sales'          => $day['total_sales'],
+                'total_transactions'   => $day['total_transactions'],
+                'total_refunds'        => $day['total_refunds'],
+                'total_expenses'       => $day['total_expenses'],
+                'total_salaries'       => $day['total_salaries'],
+                'total_rent_paid'      => $day['total_rent_paid'],
                 'expected_cash'        => $expectedCash,
                 'actual_cash'          => $data['actual_cash'],
                 'difference'           => $difference,
+                // Each currency's expected, counted and variance, with the rate used to add them up.
+                'currency_counts'      => $day['cash_by_currency'],
                 'notes'                => $data['notes'] ?? null,
                 'status'               => 'closed',
                 // Order numbers start again at 1 after this sale (Sale::nextOrderNumber)

@@ -170,7 +170,7 @@ export default function StockTransferPage() {
                       <option value="">Select product...</option>
                       {productList.map((p: any) => <option key={p.id} value={p.id}>{p.name}</option>)}
                     </select>
-                    <input type="number" value={item.quantity} onChange={e => setForm(f => ({...f, items: f.items.map((it,i) => i===idx ? {...it, quantity: e.target.value} : it)}))} className="w-20 border border-gray-200 rounded-md px-2 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500" placeholder="Qty" />
+                    <input type="number" min="0" step="any" inputMode="decimal" value={item.quantity} onChange={e => setForm(f => ({...f, items: f.items.map((it,i) => i===idx ? {...it, quantity: e.target.value} : it)}))} className="w-20 border border-gray-200 rounded-md px-2 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500" placeholder="Qty" />
                     {form.items.length > 1 && <button onClick={() => setForm(f => ({...f, items: f.items.filter((_,i) => i!==idx)}))} className="text-red-400"><X size={14} /></button>}
                   </div>
                 ))}

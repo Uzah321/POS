@@ -312,8 +312,9 @@ export default function InventoryPage() {
                     type="number"
                     value={addQty}
                     onChange={(e) => setAddQty(e.target.value)}
-                    min="1"
-                    step="1"
+                    min="0"
+                    step="any"
+                    inputMode="decimal"
                     placeholder="0"
                     className="w-full border border-gray-200 rounded-md px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-green-500"
                   />
@@ -325,7 +326,8 @@ export default function InventoryPage() {
                     value={addCost}
                     onChange={(e) => setAddCost(e.target.value)}
                     min="0"
-                    step="0.01"
+                    step="any"
+                    inputMode="decimal"
                     placeholder="0.00"
                     className="w-full border border-gray-200 rounded-md px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-green-500"
                   />

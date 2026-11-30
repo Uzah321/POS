@@ -798,6 +798,9 @@ export default function StocktakePage() {
                             ) : (
                               <input
                                 type="number"
+                                min="0"
+                                step="any"
+                                inputMode="decimal"
                                 value={countSheet[it.id] ?? ''}
                                 onChange={e => setCountSheet(cs => ({...cs, [it.id]: e.target.value}))}
                                 className="w-20 text-right border border-gray-200 rounded-lg px-2 py-1 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"

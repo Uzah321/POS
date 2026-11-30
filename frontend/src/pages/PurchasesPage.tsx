@@ -257,7 +257,7 @@ function POModal({ onClose }: { onClose: () => void }) {
             {items.map((item, i) => (
               <div key={i} className="grid grid-cols-1 sm:grid-cols-12 gap-2 mb-2">
                 <POProductPicker products={products} value={item.product_id} onSelect={(id) => selectProduct(i, id)} />
-                <input type="number" min="1" value={item.quantity} onChange={(e) => updateItem(i, 'quantity', +e.target.value)} placeholder="0" className="sm:col-span-3 border border-gray-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-amber-500" />
+                <input type="number" min="0" step="any" inputMode="decimal" value={item.quantity} onChange={(e) => updateItem(i, 'quantity', +e.target.value)} placeholder="0" className="sm:col-span-3 border border-gray-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-amber-500" />
                 <div className="sm:col-span-3 relative">
                   <span className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400 text-sm pointer-events-none">{activeCurrency?.symbol ?? '$'}</span>
                   <input type="number" step="0.01" min="0" value={item.unit_cost} onChange={(e) => updateItem(i, 'unit_cost', +e.target.value)} placeholder="0.00" className="w-full border border-gray-300 rounded-lg pl-6 pr-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-amber-500" />
@@ -545,7 +545,7 @@ function GoodsReceiptModal({ po, onClose }: { po: any; onClose: () => void }) {
                     <td className="px-3 py-2 text-right text-gray-500">{l.ordered_qty}</td>
                     <td className="px-3 py-2 text-right text-gray-500">{l.already_received}</td>
                     <td className="px-3 py-2">
-                      <input type="number" min="0" value={l.quantity} onChange={(e) => updateLine(i, 'quantity', +e.target.value)} className="w-full text-right border border-gray-200 rounded-lg px-2 py-1 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500" />
+                      <input type="number" min="0" step="any" inputMode="decimal" value={l.quantity} onChange={(e) => updateLine(i, 'quantity', +e.target.value)} className="w-full text-right border border-gray-200 rounded-lg px-2 py-1 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500" />
                     </td>
                     <td className="px-3 py-2">
                       <div className="flex rounded-lg border border-gray-200 overflow-hidden text-xs font-semibold">

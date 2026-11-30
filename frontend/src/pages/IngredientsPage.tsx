@@ -537,7 +537,7 @@ function StockAdjustModal({ ingredient, mode, onClose }: { ingredient: any; mode
           <div>
             <label className="text-sm font-semibold text-gray-700">Quantity to {isAdd ? 'Add' : 'Remove'} *</label>
             <input
-              type="number" min="0.001" step="0.001"
+              type="number" min="0.001" step="any"
               value={quantity}
               onChange={e => setQuantity(e.target.value)}
               placeholder="0"

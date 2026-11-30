@@ -819,7 +819,7 @@ function RecipesPanel({ initialProductId }: { initialProductId?: number }) {
                             <input
                               type="number"
                               min="0.001"
-                              step="0.001"
+                              step="any"
                               value={r.quantity}
                               onChange={e => updateQty(r.ingredient_id, e.target.value)}
                               className="w-20 text-right border border-gray-200 rounded px-2 py-1 text-sm focus:outline-none focus:ring-1 focus:ring-blue-500"
@@ -1434,7 +1434,7 @@ export default function StockProductionPage() {
                       <input
                         type="number"
                         min="0.001"
-                        step="0.001"
+                        step="any"
                         value={item.quantity}
                         onChange={e => updateInputQty(item.product_id, e.target.value)}
                         className="w-24 text-right border border-gray-200 rounded px-2 py-1 text-sm focus:outline-none focus:ring-1 focus:ring-blue-500"
@@ -1471,7 +1471,7 @@ export default function StockProductionPage() {
             <input
               type="number"
               min="0.001"
-              step="0.001"
+              step="any"
               value={outputQty}
               onChange={e => setOutputQty(e.target.value)}
               placeholder="Qty"

@@ -1,15 +1,14 @@
-import { useState, useRef } from 'react';
+import { useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { inventoryApi, productsApi, reportsApi, warehousesApi } from '../api';
-import { Search, AlertTriangle, Loader2, Plus, X, PackagePlus, FileSpreadsheet, ChefHat } from 'lucide-react';
+import { useQuery } from '@tanstack/react-query';
+import { inventoryApi, reportsApi, warehousesApi } from '../api';
+import { Search, AlertTriangle, Loader2, Plus, FileSpreadsheet, ChefHat } from 'lucide-react';
 import { useAuthStore } from '../stores/authStore';
 import { useCurrencyStore } from '../stores/currencyStore';
 import Pagination from '../components/ui/Pagination';
-import toast from 'react-hot-toast';
-import { offlineMutate } from '../lib/offlineMutation';
 import BranchFilter from '../components/BranchFilter';
 import InventoryImportModal from '../components/inventory/InventoryImportModal';
+import AddStockModal from '../components/inventory/AddStockModal';
 
 export default function InventoryPage() {
   const [searchParams] = useSearchParams();
@@ -20,16 +19,7 @@ export default function InventoryPage() {
   const [showImport, setShowImport] = useState(false);
   const [branchId, setBranchId] = useState('');
 
-  // Add Stock modal state
   const [showAddStock, setShowAddStock] = useState(false);
-  const [productSearch, setProductSearch] = useState('');
-  const [selectedProduct, setSelectedProduct] = useState<any>(null);
-  const [addQty, setAddQty] = useState('');
-  const [addCost, setAddCost] = useState('');
-  const [addReason, setAddReason] = useState('');
-  const productSearchRef = useRef<HTMLInputElement>(null);
-
-  const qc = useQueryClient();
 
   const { data, isLoading } = useQuery({
     queryKey: ['inventory', search, page, filter, branchId],
@@ -55,54 +45,6 @@ export default function InventoryPage() {
   });
   const defaultWarehouseId: number = (warehousesData as any[])?.[0]?.id ?? 1;
 
-  const { data: productOptions = [] } = useQuery({
-    queryKey: ['products-for-stock', productSearch],
-    queryFn: () => productsApi.list({ search: productSearch, per_page: 10, is_active: 1 }).then(r => r.data?.data?.data ?? []),
-    enabled: productSearch.length >= 1 && !selectedProduct,
-    staleTime: 0,
-  });
-
-  const addStockMutation = useMutation({
-    mutationFn: (payload: object) => offlineMutate(() => inventoryApi.adjust(payload), 'inventory', 'adjust', payload as Record<string, unknown>),
-    onSuccess: (result) => {
-      if (result.offline) toast.success('Stock saved offline - will sync when server is back');
-      else {
-        toast.success('Stock added successfully!');
-        qc.invalidateQueries({ queryKey: ['inventory'] });
-        qc.invalidateQueries({ queryKey: ['inventory-low-count'] });
-        qc.invalidateQueries({ queryKey: ['inventory-out-count'] });
-        qc.invalidateQueries({ queryKey: ['pos-products'] });
-        qc.invalidateQueries({ queryKey: ['products'] });
-      }
-      setShowAddStock(false);
-      resetAddForm();
-    },
-  });
-
-  const resetAddForm = () => {
-    setSelectedProduct(null);
-    setProductSearch('');
-    setAddQty('');
-    setAddCost('');
-    setAddReason('');
-  };
-
-  const handleSubmitAddStock = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!selectedProduct) { toast.error('Please select a product'); return; }
-    if (!addQty || parseFloat(addQty) <= 0) { toast.error('Please enter a valid quantity'); return; }
-    addStockMutation.mutate({
-      warehouse_id: defaultWarehouseId,
-      type: 'in',
-      reason: addReason || 'Manual stock addition',
-      items: [{
-        product_id: selectedProduct.id,
-        quantity: parseFloat(addQty),
-        cost_price: addCost ? parseFloat(addCost) : undefined,
-      }],
-    });
-  };
-
   const stocks = data?.data || [];
   const meta = data?.meta;
 
@@ -121,7 +63,7 @@ export default function InventoryPage() {
           </button>
           <button
             type="button"
-            onClick={() => { setShowAddStock(true); setTimeout(() => productSearchRef.current?.focus(), 80); }}
+            onClick={() => setShowAddStock(true)}
             className="inline-flex items-center gap-2 bg-green-600 hover:bg-green-700 text-white font-semibold px-4 py-2.5 rounded-md text-sm transition-colors shadow-sm"
           >
             <Plus size={16} /> Add Stock
@@ -251,120 +193,11 @@ export default function InventoryPage() {
       {showImport && <InventoryImportModal onClose={() => setShowImport(false)} />}
 
       {showAddStock && (
-        <div className="fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4" onClick={(e) => { if (e.target === e.currentTarget) { setShowAddStock(false); resetAddForm(); } }}>
-          <div className="bg-white rounded-lg shadow-2xl w-full max-w-md">
-            <div className="flex items-center justify-between p-5 border-b border-gray-100">
-              <div className="flex items-center gap-2">
-                <PackagePlus size={20} className="text-green-600" />
-                <h2 className="text-lg font-bold text-gray-900">Add Stock</h2>
-              </div>
-              <button type="button" onClick={() => { setShowAddStock(false); resetAddForm(); }} className="text-gray-400 hover:text-gray-600 transition-colors">
-                <X size={20} />
-              </button>
-            </div>
-            <form onSubmit={handleSubmitAddStock} className="p-5 space-y-4">
-              {/* Product search */}
-              <div>
-                <label className="block text-sm font-semibold text-gray-700 mb-1.5">Product *</label>
-                {selectedProduct ? (
-                  <div className="flex items-center justify-between px-3 py-2.5 border border-green-300 bg-green-50 rounded-md">
-                    <div>
-                      <p className="text-sm font-medium text-gray-900">{selectedProduct.name}</p>
-                      <p className="text-xs text-gray-500">{selectedProduct.sku}{selectedProduct.category?.name ? ` Ã‚Â· ${selectedProduct.category.name}` : ''}</p>
-                    </div>
-                    <button type="button" onClick={() => { setSelectedProduct(null); setProductSearch(''); }} className="text-gray-400 hover:text-red-500 transition-colors ml-2">
-                      <X size={15} />
-                    </button>
-                  </div>
-                ) : (
-                  <div className="relative">
-                    <Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
-                    <input
-                      ref={productSearchRef}
-                      value={productSearch}
-                      onChange={(e) => setProductSearch(e.target.value)}
-                      placeholder="Search by name or SKU..."
-                      className="w-full pl-9 pr-4 py-2.5 border border-gray-200 rounded-md text-sm focus:outline-none focus:ring-2 focus:ring-green-500"
-                    />
-                    {(productOptions as any[]).length > 0 && (
-                      <div className="absolute top-full left-0 right-0 bg-white border border-gray-200 rounded-md shadow-xl z-10 mt-1 overflow-hidden max-h-48 overflow-y-auto">
-                        {(productOptions as any[]).map((p: any) => (
-                          <button
-                            type="button"
-                            key={p.id}
-                            onClick={() => { setSelectedProduct(p); setProductSearch(''); if (!addCost && p.cost_price) setAddCost(String(p.cost_price)); }}
-                            className="w-full text-left px-3 py-2.5 hover:bg-green-50 text-sm border-b border-gray-50 last:border-0 transition-colors"
-                          >
-                            <p className="font-medium text-gray-900">{p.name}</p>
-                            <p className="text-xs text-gray-400">{p.sku}{p.category?.name ? ` Ã‚Â· ${p.category.name}` : ''}</p>
-                          </button>
-                        ))}
-                      </div>
-                    )}
-                  </div>
-                )}
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-sm font-semibold text-gray-700 mb-1.5">Quantity to Add *</label>
-                  <input
-                    type="number"
-                    value={addQty}
-                    onChange={(e) => setAddQty(e.target.value)}
-                    min="0"
-                    step="any"
-                    inputMode="decimal"
-                    placeholder="0"
-                    className="w-full border border-gray-200 rounded-md px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-green-500"
-                  />
-                </div>
-                <div>
-                  <label className="block text-sm font-semibold text-gray-700 mb-1.5">Cost Price (optional)</label>
-                  <input
-                    type="number"
-                    value={addCost}
-                    onChange={(e) => setAddCost(e.target.value)}
-                    min="0"
-                    step="any"
-                    inputMode="decimal"
-                    placeholder="0.00"
-                    className="w-full border border-gray-200 rounded-md px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-green-500"
-                  />
-                </div>
-              </div>
-
-              <div>
-                <label className="block text-sm font-semibold text-gray-700 mb-1.5">Reason (optional)</label>
-                <input
-                  type="text"
-                  value={addReason}
-                  onChange={(e) => setAddReason(e.target.value)}
-                  placeholder="e.g. New delivery, Opening stock..."
-                  className="w-full border border-gray-200 rounded-md px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-green-500"
-                />
-              </div>
-
-              <div className="flex gap-3 pt-1">
-                <button
-                  type="button"
-                  onClick={() => { setShowAddStock(false); resetAddForm(); }}
-                  className="flex-1 border border-gray-200 text-gray-700 font-semibold py-2.5 rounded-md text-sm hover:bg-gray-50 transition-colors"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  disabled={!selectedProduct || !addQty || addStockMutation.isPending}
-                  className="flex-1 bg-green-600 hover:bg-green-700 text-white font-semibold py-2.5 rounded-md text-sm transition-colors flex items-center justify-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed"
-                >
-                  {addStockMutation.isPending ? <Loader2 size={15} className="animate-spin" /> : <Plus size={15} />}
-                  Add Stock
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
+        <AddStockModal
+          warehouseId={defaultWarehouseId}
+          onClose={() => setShowAddStock(false)}
+          onImport={() => { setShowAddStock(false); setShowImport(true); }}
+        />
       )}
     </div>
   );

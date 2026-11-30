@@ -45,9 +45,11 @@ export function parseExcelFile(file: File): Promise<Record<string, string | numb
         const data = new Uint8Array(e.target!.result as ArrayBuffer);
         const wb = XLSX.read(data, { type: 'array' });
         const ws = wb.Sheets[wb.SheetNames[0]];
+        // raw: the cells' own values — a weight shown as 11.26 is still
+        // 11.256, and a long barcode isn't turned into 6.00123E+12.
         const json = XLSX.utils.sheet_to_json<Record<string, string | number>>(ws, {
           defval: '',
-          raw: false,
+          raw: true,
         });
         resolve(json);
       } catch (err) {

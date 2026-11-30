@@ -288,7 +288,11 @@ class InventoryController extends BaseApiController
      * POST /api/inventory/import
      * Accepts a JSON array of rows parsed from Excel on the frontend.
      * Each row: { name, sku?, barcode?, category?, cost_price?, selling_price?, quantity?, warehouse? }
-     * Creates or updates products and sets stock quantities.
+     * Creates or updates products, and with each row's quantity either adds
+     * to the stock in the warehouse (mode=add — a delivery) or sets it
+     * (mode=set — opening stock or a count; what an import always did, so
+     * it's the default for a caller that doesn't say). The stock changes are
+     * one stock adjustment, so they show in the adjustments history.
      */
     public function importStock(Request $request): \Illuminate\Http\JsonResponse
     {
@@ -296,16 +300,18 @@ class InventoryController extends BaseApiController
             'rows'              => 'required|array|min:1|max:2000',
             'warehouse_id'      => 'required|exists:warehouses,id',
             'branch_id'         => 'nullable|exists:branches,id',
+            'mode'              => 'nullable|in:add,set',
         ]);
 
         $warehouseId = $request->warehouse_id;
+        $adding = $request->input('mode') === 'add';
         // Every product belongs to one branch's catalogue — the tills list, and a
         // sale accepts, only their own branch's products. Imported products join
         // the branch of the warehouse their stock goes into (else the importer's).
         $branchId = Warehouse::whereKey($warehouseId)->value('branch_id')
             ?? $this->effectiveBranchId($request)
             ?? $request->user()?->branch_id;
-        $created = 0; $updated = 0; $skipped = 0;
+        $created = 0; $updated = 0; $skipped = 0; $stocked = 0;
         $errors  = [];
         $parseNumber = static function (mixed $value): ?float {
             if ($value === null || $value === '') {
@@ -330,126 +336,165 @@ class InventoryController extends BaseApiController
         $catalog = fn () => Product::where(fn ($q) => $q->where('branch_id', $branchId)->orWhereNull('branch_id'))
             ->orderByRaw('branch_id IS NULL');
 
-        DB::transaction(function () use ($request, $warehouseId, $branchId, $catalog, $parseNumber, &$created, &$updated, &$skipped, &$errors) {
+        DB::transaction(function () use ($request, $warehouseId, $branchId, $catalog, $parseNumber, $adding, &$created, &$updated, &$skipped, &$stocked, &$errors) {
+            // Every stock change in the file, as one adjustment.
+            $adjustment = StockAdjustment::create([
+                'warehouse_id' => $warehouseId,
+                'user_id'      => $request->user()?->id,
+                'type'         => $adding ? 'in' : 'correction',
+                'reason'       => $adding ? 'Excel import — added to stock' : 'Excel import — stock set to the counts in the file',
+            ]);
+
             foreach ($request->rows as $index => $row) {
                 try {
-                    $row = is_array($row) ? $row : (array) $row;
+                    // Each row on its own savepoint: a row that fails takes
+                    // only its own changes with it, and the rest still import.
+                    // Counted once the row is in, so a row that fails isn't.
+                    [$outcome, $didStock] = DB::transaction(function () use ($request, $row, $warehouseId, $branchId, $catalog, $parseNumber, $adding, $adjustment) {
+                        $didStock = false;
+                        $row = is_array($row) ? $row : (array) $row;
 
-                    $name = trim((string) ($row['name'] ?? $row['product_name'] ?? ''));
-                    if (!$name) { $skipped++; continue; }
+                        $name = trim((string) ($row['name'] ?? $row['product_name'] ?? ''));
+                        if (!$name) { return ['skipped', false]; }
 
-                    $categoryName = trim((string) ($row['category'] ?? ''));
-                    $costPrice = $parseNumber($row['cost_price'] ?? $row['unit_cost'] ?? null);
-                    $sellingPrice = $parseNumber($row['selling_price'] ?? $row['unit_selling_price'] ?? $row['price'] ?? null);
-                    $quantity = $parseNumber($row['quantity'] ?? $row['in_stock'] ?? null);
-
-                    // Resolve or create category — a newly-created one is tagged
-                    // with whichever mode is active during the import (matching
-                    // CategoryController::store()'s default), not left at a bare
-                    // null, since scopeProductsToBusinessType() only treats an
-                    // explicit 'both'/matching type as visible.
-                    $categoryId = null;
-                    if ($categoryName !== '') {
-                        $cat = Category::firstOrCreate(
-                            ['name' => $categoryName],
-                            ['slug' => Str::slug($categoryName), 'business_type' => $this->effectiveBusinessType($request) ?? 'both']
-                        );
-                        $categoryId = $cat->id;
-                    }
-
-                    $unitId = null;
-                    if (!empty($row['unit'])) {
-                        $unitValue = trim((string) $row['unit']);
-                        $unit = Unit::query()
-                            ->whereRaw('LOWER(name) = ?', [Str::lower($unitValue)])
-                            ->orWhereRaw('LOWER(abbreviation) = ?', [Str::lower($unitValue)])
-                            ->first();
-                        $unitId = $unit?->id;
-                    }
-
-                    // Resolve product by SKU, barcode, or name — within this branch's catalogue
-                    $product = null;
-                    if (!empty($row['sku'])) {
-                        $product = $catalog()->where('sku', trim($row['sku']))->first();
-                    }
-                    if (!$product && !empty($row['barcode'])) {
-                        $product = $catalog()->where('barcode', trim($row['barcode']))->first();
-                    }
-                    if (!$product) {
-                        $product = $catalog()->where('name', $name)->first();
-                    }
-
-                    $attrs = [
-                        'name'          => $name,
-                        'slug'          => Str::slug($name) . '-' . Str::random(4),
-                        'category_id'   => $categoryId,
-                        'cost_price'    => $costPrice ?? 0,
-                        'selling_price' => $sellingPrice ?? 0,
-                        'reorder_level' => !empty($row['reorder_level']) ? floatval($row['reorder_level'])   : 5,
-                        'track_stock'   => true,
-                        'is_active'     => true,
-                    ];
-                    if (!empty($row['sku']))     $attrs['sku']     = trim($row['sku']);
-                    if (!empty($row['barcode'])) $attrs['barcode'] = trim($row['barcode']);
-                    if ($unitId)                 $attrs['unit_id'] = $unitId;
-
-                    if ($product) {
-                        // Update existing — only non-empty values overwrite
-                        $updateable = array_filter($attrs, fn($v) => $v !== null && $v !== '' && $v !== 0);
-                        unset($updateable['slug']); // keep existing slug
-                        if ($product->branch_id === null && $branchId) {
-                            $updateable['branch_id'] = $branchId;
+                        $categoryName = trim((string) ($row['category'] ?? ''));
+                        $costPrice = $parseNumber($row['cost_price'] ?? $row['unit_cost'] ?? null);
+                        $sellingPrice = $parseNumber($row['selling_price'] ?? $row['unit_selling_price'] ?? $row['price'] ?? null);
+                        $quantity = $parseNumber($row['quantity'] ?? $row['in_stock'] ?? null);
+                        if ($quantity !== null && $quantity < 0) {
+                            throw new \RuntimeException('the quantity can\'t be below 0');
                         }
-                        $product->update($updateable);
-                        $updated++;
-                    } else {
-                        // Only stamped on brand-new rows — re-importing to update an
-                        // existing product must never silently retag it into
-                        // whichever mode happens to be active during that import.
-                        $attrs['business_type'] = $this->effectiveBusinessType($request) ?? 'both';
-                        $attrs['branch_id'] = $branchId;
-                        $product = Product::create($attrs);
-                        $created++;
-                    }
 
-                    // Set stock quantity
-                    if ($quantity !== null) {
-                        $qty = max(0, $quantity);
-                        $before = (float) (Stock::where('product_id', $product->id)->where('warehouse_id', $warehouseId)->value('quantity') ?? 0);
-                        Stock::updateOrCreate(
-                            ['product_id' => $product->id, 'warehouse_id' => $warehouseId],
-                            ['quantity' => $qty, 'branch_id' => $request->branch_id ?? null]
-                        );
-                        // Stock rows aren't audited on their own, so record what the import did.
-                        $whName = \App\Models\Warehouse::whereKey($warehouseId)->value('name');
-                        if ($product->wasRecentlyCreated) {
-                            AuditLog::attachExtra($product, ['opening_stock' => $qty, 'opening_stock_warehouse' => $whName]);
-                        } elseif ((float) $qty !== $before) {
-                            AuditLog::create([
-                                'user_id'        => $request->user()?->id,
-                                'event'          => 'updated',
-                                'auditable_type' => Product::class,
-                                'auditable_id'   => $product->id,
-                                'old_values'     => ['stock_quantity' => $before],
-                                'new_values'     => ['stock_quantity' => $qty, 'name' => $product->name, 'stock_on_hand' => (float) $product->stocks()->sum('quantity'), 'reason' => "Excel import at {$whName}"],
-                                'url'            => $request->url(),
-                                'ip_address'     => $request->ip(),
-                                'user_agent'     => $request->userAgent(),
-                            ]);
+                        // Resolve or create category — a newly-created one is tagged
+                        // with whichever mode is active during the import (matching
+                        // CategoryController::store()'s default), not left at a bare
+                        // null, since scopeProductsToBusinessType() only treats an
+                        // explicit 'both'/matching type as visible.
+                        $categoryId = null;
+                        if ($categoryName !== '') {
+                            $cat = Category::firstOrCreate(
+                                ['name' => $categoryName],
+                                ['slug' => Str::slug($categoryName), 'business_type' => $this->effectiveBusinessType($request) ?? 'both']
+                            );
+                            $categoryId = $cat->id;
                         }
-                    }
+
+                        $unitId = null;
+                        if (!empty($row['unit'])) {
+                            $unitValue = trim((string) $row['unit']);
+                            $unit = Unit::query()
+                                ->whereRaw('LOWER(name) = ?', [Str::lower($unitValue)])
+                                ->orWhereRaw('LOWER(abbreviation) = ?', [Str::lower($unitValue)])
+                                ->first();
+                            $unitId = $unit?->id;
+                        }
+
+                        // Resolve product by SKU, barcode, or name — within this branch's catalogue
+                        $product = null;
+                        if (!empty($row['sku'])) {
+                            $product = $catalog()->where('sku', trim($row['sku']))->first();
+                        }
+                        if (!$product && !empty($row['barcode'])) {
+                            $product = $catalog()->where('barcode', trim($row['barcode']))->first();
+                        }
+                        if (!$product) {
+                            $product = $catalog()->where('name', $name)->first();
+                        }
+
+                        $attrs = [
+                            'name'          => $name,
+                            'slug'          => Str::slug($name) . '-' . Str::random(4),
+                            'category_id'   => $categoryId,
+                            'cost_price'    => $costPrice ?? 0,
+                            'selling_price' => $sellingPrice ?? 0,
+                            'reorder_level' => !empty($row['reorder_level']) ? floatval($row['reorder_level'])   : 5,
+                            'track_stock'   => true,
+                            'is_active'     => true,
+                        ];
+                        if (!empty($row['sku']))     $attrs['sku']     = trim($row['sku']);
+                        if (!empty($row['barcode'])) $attrs['barcode'] = trim($row['barcode']);
+                        if ($unitId)                 $attrs['unit_id'] = $unitId;
+
+                        if ($product) {
+                            // Update existing — only non-empty values overwrite
+                            $updateable = array_filter($attrs, fn($v) => $v !== null && $v !== '' && $v !== 0);
+                            unset($updateable['slug']); // keep existing slug
+                            if ($product->branch_id === null && $branchId) {
+                                $updateable['branch_id'] = $branchId;
+                            }
+                            $product->update($updateable);
+                            $outcome = 'updated';
+                        } else {
+                            // Only stamped on brand-new rows — re-importing to update an
+                            // existing product must never silently retag it into
+                            // whichever mode happens to be active during that import.
+                            $attrs['business_type'] = $this->effectiveBusinessType($request) ?? 'both';
+                            $attrs['branch_id'] = $branchId;
+                            $product = Product::create($attrs);
+                            $outcome = 'created';
+                        }
+
+                        // Add to the stock, or set it
+                        if ($quantity !== null && ! ($adding && $quantity == 0)) {
+                            $before = (float) (Stock::where('product_id', $product->id)->where('warehouse_id', $warehouseId)->value('quantity') ?? 0);
+                            $qty = $adding ? $before + $quantity : $quantity;
+                            Stock::updateOrCreate(
+                                ['product_id' => $product->id, 'warehouse_id' => $warehouseId],
+                                ['quantity' => $qty, 'branch_id' => $request->branch_id ?? null]
+                            );
+                            if ((float) $qty !== $before) {
+                                StockAdjustmentItem::create([
+                                    'stock_adjustment_id' => $adjustment->id,
+                                    'product_id'          => $product->id,
+                                    'quantity_before'     => $before,
+                                    'quantity_adjusted'   => $qty - $before,
+                                    'quantity_after'      => $qty,
+                                    'cost_price'          => $costPrice ?? $product->cost_price ?? 0,
+                                ]);
+                                $didStock = true;
+                            }
+                            // Stock rows aren't audited on their own, so record what the import did.
+                            $whName = \App\Models\Warehouse::whereKey($warehouseId)->value('name');
+                            if ($product->wasRecentlyCreated) {
+                                AuditLog::attachExtra($product, ['opening_stock' => $qty, 'opening_stock_warehouse' => $whName]);
+                            } elseif ((float) $qty !== $before) {
+                                AuditLog::create([
+                                    'user_id'        => $request->user()?->id,
+                                    'event'          => 'updated',
+                                    'auditable_type' => Product::class,
+                                    'auditable_id'   => $product->id,
+                                    'old_values'     => ['stock_quantity' => $before],
+                                    'new_values'     => ['stock_quantity' => $qty, 'name' => $product->name, 'stock_on_hand' => (float) $product->stocks()->sum('quantity'), 'reason' => ($adding ? 'Excel import (added)' : 'Excel import') . " at {$whName}"],
+                                    'url'            => $request->url(),
+                                    'ip_address'     => $request->ip(),
+                                    'user_agent'     => $request->userAgent(),
+                                ]);
+                            }
+                        }
+
+                        return [$outcome, $didStock];
+                    });
+                    match ($outcome) { 'created' => $created++, 'updated' => $updated++, default => $skipped++ };
+                    $stocked += $didStock ? 1 : 0;
                 } catch (\Throwable $e) {
-                    $errors[] = "Row " . ($index + 1) . " ({$row['name']}): " . $e->getMessage();
+                    $row = is_array($row) ? $row : (array) $row;
+                    $errors[] = "Row " . ($index + 1) . ' (' . ($row['name'] ?? $row['product_name'] ?? '?') . '): ' . $e->getMessage();
                 }
+            }
+
+            if (! $adjustment->items()->exists()) {
+                $adjustment->delete();
             }
         });
 
         return $this->success([
+            'mode'    => $adding ? 'add' : 'set',
             'created' => $created,
             'updated' => $updated,
             'skipped' => $skipped,
+            'stocked' => $stocked,
             'errors'  => $errors,
-        ], "Import complete: {$created} created, {$updated} updated, {$skipped} skipped.");
+        ], "Import complete: {$created} created, {$updated} updated, {$skipped} skipped; stock " . ($adding ? 'added to' : 'set for') . " {$stocked}.");
     }
 
     /**
@@ -465,8 +510,9 @@ class InventoryController extends BaseApiController
         return response()->stream(function () {
             $f = fopen('php://output', 'w');
             fputcsv($f, ['name', 'sku', 'barcode', 'category', 'cost_price', 'selling_price', 'quantity', 'reorder_level', 'unit']);
+            fputcsv($f, ['Stewing Beef', 'BEEF-STW', '', 'Beef', '4.30', '6.50', '11.25', '5', 'kg']);
+            fputcsv($f, ['T-Bone Steak', 'BEEF-TBN', '', 'Beef', '7.80', '11.00', '8.456', '3', 'kg']);
             fputcsv($f, ['Pampers Size 3', 'PAM-S3', '6001101234567', 'Diapers', '12.50', '18.00', '100', '10', 'Pack']);
-            fputcsv($f, ['Huggies Newborn', 'HUG-NB', '', 'Diapers', '10.00', '15.00', '50', '5', 'Pack']);
             fclose($f);
         }, 200, $headers);
     }

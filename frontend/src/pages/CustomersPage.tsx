@@ -1,10 +1,10 @@
 import { useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { customersApi, loyaltyApi } from '../api';
-import { Plus, Search, Edit, Trash2, Users, Loader2, X, WifiOff, Gift, Mail } from 'lucide-react';
+import { customersApi, loyaltyApi, settingsApi } from '../api';
+import { Plus, Search, Edit, Trash2, Users, Loader2, X, WifiOff, Gift, Mail, CreditCard, Printer, MessageCircle } from 'lucide-react';
 import Pagination from '../components/ui/Pagination';
 import RowActionsMenu from '../components/ui/RowActionsMenu';
-import { useForm } from 'react-hook-form';
+import { useForm, useWatch } from 'react-hook-form';
 import { z } from 'zod';
 import { zodResolver } from '@hookform/resolvers/zod';
 import toast from 'react-hot-toast';
@@ -13,7 +13,8 @@ import { useOfflineStore } from '../stores/offlineStore';
 import { useCurrencyStore } from '../stores/currencyStore';
 import BranchFilter from '../components/BranchFilter';
 import { useAuthStore } from '../stores/authStore';
-import { LOYALTY_EVENT_LABEL, LOYALTY_SOURCE_LABEL, requestKey } from '../lib/loyalty';
+import { LOYALTY_CHANNEL_LABEL, LOYALTY_EVENT_LABEL, LOYALTY_SOURCE_LABEL, loyaltyEnabled, requestKey } from '../lib/loyalty';
+import { printLoyaltyCard } from '../lib/loyaltyCard';
 
 const schema = z.object({
   name: z.string().min(1),
@@ -21,7 +22,9 @@ const schema = z.object({
   phone: z.string().optional(),
   address: z.string().optional(),
   date_of_birth: z.string().optional().nullable(),
+  loyalty_card_number: z.string().optional().nullable(),
   loyalty_emails: z.boolean().default(true),
+  loyalty_whatsapp: z.boolean().default(true),
   credit_limit: z.coerce.number().min(0).default(0),
 });
 type FormData = z.infer<typeof schema>;
@@ -30,27 +33,65 @@ function makeMutId() {
   return `mut-${Date.now()}-${Math.random().toString(36).slice(2)}`;
 }
 
+function useStoreSettings() {
+  return useQuery({ queryKey: ['settings'], queryFn: () => settingsApi.get().then((r) => r.data?.data || {}), staleTime: 60_000 }).data;
+}
+
+/** Whether the loyalty programme is switched on (Settings > Loyalty) — off, the page shows none of it. */
+function useLoyaltyOn() {
+  return loyaltyEnabled(useStoreSettings());
+}
+
+/** The store's name, logo and loyalty programme, for printing a member's card. */
+function useCardPrinter() {
+  const settings = useStoreSettings();
+  return (memberName: string, number: string) => printLoyaltyCard({
+    number,
+    memberName,
+    programmeName: settings?.loyalty_programme_name || 'Rewards',
+    storeName: settings?.company_name || 'Our store',
+    logo: settings?.company_logo,
+  });
+}
+
 function CustomerModal({ customer, onClose }: { customer?: any; onClose: () => void }) {
   const qc = useQueryClient();
   const isOnline = useOfflineStore((s) => s.isOnline);
-  const { register, handleSubmit, formState: { errors } } = useForm<FormData>({
+  const printCard = useCardPrinter();
+  const loyaltyOn = useLoyaltyOn();
+  const { register, handleSubmit, setValue, control, formState: { errors } } = useForm<FormData>({
     resolver: zodResolver(schema) as any,
     defaultValues: customer
-      ? { ...customer, date_of_birth: customer.date_of_birth ? String(customer.date_of_birth).slice(0, 10) : '', loyalty_emails: customer.loyalty_emails !== false }
-      : { loyalty_emails: true },
+      ? {
+          ...customer,
+          date_of_birth: customer.date_of_birth ? String(customer.date_of_birth).slice(0, 10) : '',
+          loyalty_card_number: customer.loyalty_card_number ?? '',
+          loyalty_emails: customer.loyalty_emails !== false,
+          loyalty_whatsapp: customer.loyalty_whatsapp !== false,
+        }
+      : { loyalty_emails: true, loyalty_whatsapp: true },
+  });
+  const cardNumber = (useWatch({ control, name: 'loyalty_card_number' }) ?? '').replace(/[\s-]+/g, '').toUpperCase();
+  const memberName = useWatch({ control, name: 'name' });
+  const issueCard = useMutation({
+    mutationFn: () => loyaltyApi.newCard().then((r) => r.data?.data?.number as string),
+    onSuccess: (n) => setValue('loyalty_card_number', n, { shouldDirty: true }),
+    onError: () => toast.error('Could not get a new card number — check the connection'),
   });
 
   const mutation = useMutation({
     mutationFn: async (d: FormData) => {
       try {
-        const body = { ...d, date_of_birth: d.date_of_birth || null };
+        const body = { ...d, date_of_birth: d.date_of_birth || null, loyalty_card_number: (d.loyalty_card_number ?? '').trim() || null };
         const r = customer
           ? await customersApi.update(customer.id, body)
           : await customersApi.create(body);
         const saved = r.data?.data ?? r.data;
         if (saved?.id) await db.customers.put(saved as LocalCustomer);
         return { offline: false };
-      } catch {
+      } catch (e: any) {
+        // The server said no (a card someone else holds, a bad email…): say why, don't queue it.
+        if (e?.response?.status === 422) throw e;
         if (customer) {
           await db.customers.put({ ...customer, ...d } as LocalCustomer);
           await db.pendingMutations.add({
@@ -77,7 +118,7 @@ function CustomerModal({ customer, onClose }: { customer?: any; onClose: () => v
       qc.invalidateQueries({ queryKey: ['customers'] });
       onClose();
     },
-    onError: () => toast.error('Failed to save customer'),
+    onError: (e: any) => toast.error(e?.response?.data?.message ?? 'Failed to save customer', { duration: 6000 }),
   });
 
   const field = 'mt-1 w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-amber-500';
@@ -108,8 +149,8 @@ function CustomerModal({ customer, onClose }: { customer?: any; onClose: () => v
               <input type="email" {...register('email')} className={field} />
             </div>
             <div>
-              <label className="text-sm font-medium text-gray-700">Phone</label>
-              <input {...register('phone')} className={field} />
+              <label className="text-sm font-medium text-gray-700">Phone (WhatsApp)</label>
+              <input {...register('phone')} inputMode="tel" placeholder="077 123 4567" className={field} />
             </div>
           </div>
           <div>
@@ -122,14 +163,36 @@ function CustomerModal({ customer, onClose }: { customer?: any; onClose: () => v
               <input type="number" step="0.01" {...register('credit_limit')} className={field} />
             </div>
             <div>
-              <label className="text-sm font-medium text-gray-700">Birthday</label>
-              <input type="date" {...register('date_of_birth')} className={field} />
+              <label className="text-sm font-medium text-gray-700">Date of birth</label>
+              <input type="date" max={new Date().toISOString().slice(0, 10)} {...register('date_of_birth')} className={field} />
             </div>
           </div>
+          {loyaltyOn && <>
+          <div>
+            <label className="text-sm font-medium text-gray-700">Loyalty card</label>
+            <div className="mt-1 flex gap-2">
+              <input {...register('loyalty_card_number')} onKeyDown={(e) => { if (e.key === 'Enter') e.preventDefault(); }}
+                placeholder="Scan or type the card number" className={`${field} !mt-0`} />
+              <button type="button" onClick={() => issueCard.mutate()} disabled={issueCard.isPending || !isOnline} title="A number no one has, for a card you print"
+                className="px-3 rounded-lg border border-gray-300 text-xs font-semibold text-gray-700 hover:bg-gray-50 disabled:opacity-50 whitespace-nowrap">
+                {issueCard.isPending ? <Loader2 size={13} className="animate-spin" /> : 'New number'}
+              </button>
+              <button type="button" onClick={() => printCard(memberName || 'Member', cardNumber)} disabled={!cardNumber} title="Print the card"
+                className="px-3 rounded-lg border border-gray-300 text-gray-700 hover:bg-gray-50 disabled:opacity-40" aria-label="Print the card">
+                <Printer size={15} />
+              </button>
+            </div>
+            <p className="text-xs text-gray-400 mt-1">Scanned at the till to find the member and use their points. A lost card? Give them a new number — the old one stops working.</p>
+          </div>
+          <label className="flex items-start gap-2 text-sm text-gray-700">
+            <input type="checkbox" {...register('loyalty_whatsapp')} className="mt-0.5" />
+            <span>They agree to WhatsApp messages <span className="block text-xs text-gray-400">Points, rewards and birthday wishes — whichever Settings &gt; Loyalty turns on. Replying STOP turns this off.</span></span>
+          </label>
           <label className="flex items-start gap-2 text-sm text-gray-700">
             <input type="checkbox" {...register('loyalty_emails')} className="mt-0.5" />
             <span>Send this customer loyalty emails <span className="block text-xs text-gray-400">Points earned, rewards ready, points about to expire — whichever Settings &gt; Loyalty turns on.</span></span>
           </label>
+          </>}
           <div className="flex gap-3 pt-2">
             <button type="button" onClick={onClose} className="flex-1 border border-gray-300 text-gray-700 py-2.5 rounded-md text-sm font-medium hover:bg-gray-50">Cancel</button>
             <button type="submit" disabled={mutation.isPending} className="flex-1 bg-amber-500 hover:bg-amber-600 text-gray-900 font-semibold py-2.5 rounded-md text-sm flex items-center justify-center gap-2 disabled:opacity-60">
@@ -153,6 +216,7 @@ const NOTIFY_STYLE: Record<string, string> = {
 /** A customer's loyalty: balance and totals, the full ledger, the emails, joining, and adjustments by hand. */
 function LoyaltyModal({ customer, onClose }: { customer: any; onClose: () => void }) {
   const qc = useQueryClient();
+  const printCard = useCardPrinter();
   const { hasPermission, hasRole } = useAuthStore();
   const mayAdjust = hasRole('admin') || hasPermission('adjust_loyalty');
   const { format: formatAmount } = useCurrencyStore();
@@ -200,9 +264,21 @@ function LoyaltyModal({ customer, onClose }: { customer: any; onClose: () => voi
             <h2 className="text-lg font-bold flex items-center gap-2"><Gift size={18} className="text-pink-500" /> Loyalty — {customer.name}</h2>
             {data && (data.member
               ? <p className="text-sm text-gray-500 mt-0.5">Member since {new Date(data.customer.loyalty_enrolled_at).toLocaleDateString()}{data.next_milestone ? ` · ${(data.next_milestone - totals.balance).toLocaleString()} points to the ${data.next_milestone.toLocaleString()} milestone` : ''}</p>
-              : <p className="text-sm text-gray-500 mt-0.5">Not a member of the loyalty programme yet.</p>)}
+              : <p className="text-sm text-gray-500 mt-0.5">Not a member of the loyalty programme yet — a phone number and date of birth are needed to join (Edit).</p>)}
+            {data && (
+              <p className="text-xs text-gray-500 mt-1 flex flex-wrap items-center gap-x-3 gap-y-1">
+                <span className="flex items-center gap-1"><CreditCard size={12} /> {data.customer.loyalty_card_number ? <span className="font-mono">{data.customer.loyalty_card_number}</span> : 'No loyalty card'}</span>
+                <span className="flex items-center gap-1"><MessageCircle size={12} /> {data.customer.phone || 'No phone'}{data.customer.phone && data.customer.loyalty_whatsapp === false ? ' (WhatsApp off)' : ''}</span>
+                {data.customer.date_of_birth && <span>Born {new Date(String(data.customer.date_of_birth).slice(0, 10) + 'T00:00:00').toLocaleDateString([], { day: 'numeric', month: 'long', year: 'numeric' })}</span>}
+              </p>
+            )}
           </div>
           <div className="flex items-center gap-2">
+            {data?.customer?.loyalty_card_number && (
+              <button type="button" onClick={() => printCard(data.customer.name, data.customer.loyalty_card_number)} className="border border-gray-300 text-gray-700 text-sm font-semibold px-3 py-2 rounded-md hover:bg-gray-50 flex items-center gap-1.5">
+                <Printer size={14} /> Print card
+              </button>
+            )}
             {data && !data.member && (
               <button type="button" onClick={() => enrol.mutate()} disabled={enrol.isPending} className="bg-pink-600 hover:bg-pink-700 text-white text-sm font-semibold px-4 py-2 rounded-md disabled:opacity-50 flex items-center gap-1.5">
                 {enrol.isPending && <Loader2 size={14} className="animate-spin" />} Enrol
@@ -291,11 +367,12 @@ function LoyaltyModal({ customer, onClose }: { customer: any; onClose: () => voi
 
               {data.notifications?.length > 0 && (
                 <div>
-                  <p className="text-xs font-semibold text-gray-400 uppercase tracking-wide mb-2 flex items-center gap-1"><Mail size={12} /> Emails</p>
+                  <p className="text-xs font-semibold text-gray-400 uppercase tracking-wide mb-2 flex items-center gap-1"><Mail size={12} /> Messages</p>
                   <div className="space-y-1">
                     {data.notifications.map((n: any) => (
                       <div key={n.id} className="flex flex-wrap items-center gap-2 text-sm">
-                        <span className={`text-xs font-semibold px-2 py-0.5 rounded-full capitalize ${NOTIFY_STYLE[n.status] ?? ''}`}>{n.status}</span>
+                        <span className={`text-xs font-semibold px-2 py-0.5 rounded-full capitalize ${NOTIFY_STYLE[n.status] ?? ''}`}>{n.status === 'sent' && n.read_at ? 'read' : n.status === 'sent' && n.delivered_at ? 'delivered' : n.status}</span>
+                        <span className="text-xs font-semibold text-gray-500">{LOYALTY_CHANNEL_LABEL[n.channel] ?? 'Email'}</span>
                         <span className="text-gray-700">{LOYALTY_EVENT_LABEL[n.event] ?? n.event}</span>
                         <span className="text-xs text-gray-400">{new Date(n.created_at).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })}</span>
                         {n.reason && <span className="text-xs text-gray-400">— {n.reason}</span>}
@@ -320,6 +397,7 @@ export default function CustomersPage() {
   const [loyaltyCustomer, setLoyaltyCustomer] = useState<any>(null);
   const qc = useQueryClient();
   const { format: formatAmount } = useCurrencyStore();
+  const loyaltyOn = useLoyaltyOn();
 
   const { data, isLoading } = useQuery({
     queryKey: ['customers', search, page, branchId],
@@ -409,13 +487,13 @@ export default function CustomersPage() {
           <div className="overflow-x-auto">
             <table className="w-full min-w-[720px]">
               <thead className="bg-gray-50">
-                <tr>{['Name', 'Email', 'Phone', 'Loyalty Points', 'Balance', 'Actions'].map(h => (
+                <tr>{['Name', 'Email', 'Phone', ...(loyaltyOn ? ['Loyalty Points'] : []), 'Balance', 'Actions'].map(h => (
                   <th key={h} className="px-4 py-3 text-left text-xs font-semibold text-gray-500 uppercase tracking-wider">{h}</th>
                 ))}</tr>
               </thead>
               <tbody className="divide-y divide-gray-100">
                 {customers.length === 0 ? (
-                  <tr><td colSpan={6} className="text-center py-12 text-gray-400"><Users size={32} className="mx-auto mb-2" /><p>No customers found</p></td></tr>
+                  <tr><td colSpan={loyaltyOn ? 6 : 5} className="text-center py-12 text-gray-400"><Users size={32} className="mx-auto mb-2" /><p>No customers found</p></td></tr>
                 ) : customers.map((c: any) => (
                   <tr key={c.id} className={`hover:bg-gray-50 ${c.id < 0 ? 'bg-amber-50' : ''}`}>
                     <td className="px-4 py-3 text-sm font-medium text-gray-900">
@@ -424,7 +502,7 @@ export default function CustomersPage() {
                     </td>
                     <td className="px-4 py-3 text-sm text-gray-600">{c.email || '-'}</td>
                     <td className="px-4 py-3 text-sm text-gray-600">{c.phone || '-'}</td>
-                    <td className="px-4 py-3 text-sm">
+                    {loyaltyOn && <td className="px-4 py-3 text-sm">
                       <button
                         type="button"
                         onClick={() => setLoyaltyCustomer(c)}
@@ -433,7 +511,7 @@ export default function CustomersPage() {
                       >
                         <Gift size={12} /> {c.loyalty_enrolled_at || c.loyalty_points ? `${Number(c.loyalty_points || 0).toLocaleString()} pts` : <span className="text-gray-400 font-normal">Not a member</span>}
                       </button>
-                    </td>
+                    </td>}
                     <td className="px-4 py-3 text-sm text-gray-600">{formatAmount(parseFloat(c.balance || 0))}</td>
                     <td className="px-4 py-3">
                       <RowActionsMenu

@@ -106,7 +106,10 @@ final class LoyaltyEmailContent
             default:
                 $subject = "Happy birthday from {$store}";
                 $heading = 'Happy birthday!';
-                $paragraphs[] = "To celebrate, we've added {$pts($d['points'] ?? 0)} to your {$programme} balance.";
+                $paragraphs[] = "Everyone at {$store} wishes you a wonderful day.";
+                if (! empty($d['points'])) {
+                    $paragraphs[] = "To celebrate, we've added {$pts($d['points'])} to your {$programme} balance.";
+                }
                 $rows = [['Points balance', number_format($balance) . $worth]];
                 break;
         }

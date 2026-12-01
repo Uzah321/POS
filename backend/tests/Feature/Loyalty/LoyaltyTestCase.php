@@ -54,7 +54,10 @@ abstract class LoyaltyTestCase extends TestCase
         $this->cashier = tap(User::factory()->create(['branch_id' => $this->branch->id]))->assignRole('cashier');
         $this->customer = Customer::create(['name' => 'Tendai Moyo', 'email' => 'tendai@example.com', 'phone' => '077 123 4567', 'branch_id' => $this->branch->id]);
 
-        $this->settings(['loyalty_enabled' => 'true']);
+        // Most tests sell to a customer who isn't signed up yet and look at
+        // what they earn, so they join on that purchase; the default is off
+        // (LoyaltySettingsTest::test_customers_join_only_when_signed_up_by_default).
+        $this->settings(['loyalty_enabled' => 'true', 'loyalty_auto_enrol' => 'true']);
     }
 
     protected function settings(array $values): void

@@ -82,8 +82,12 @@ class LoyaltyService
 
     // ── At the till ──────────────────────────────────────────────────────
 
-    /** What the till shows for a customer on a sale of this total: their points and what they can redeem. */
-    public function quote(Customer $customer, float $saleTotal, ?int $branchId, ?User $user): array
+    /**
+     * What the till shows for a customer on a sale of this total: their points
+     * and what they can redeem — and, when redeeming needs the member's card,
+     * whether the card the till scanned ($card) is theirs.
+     */
+    public function quote(Customer $customer, float $saleTotal, ?int $branchId, ?User $user, ?string $card = null): array
     {
         $s = $this->settings();
         if ($s->enabled() && $customer->isLoyaltyMember()) {
@@ -121,6 +125,9 @@ class LoyaltyService
             'max_redeem_points'  => $max,
             'max_redeem_value'   => $calc->value($max),
             'message'            => $message,
+            'card_required'      => $s->cardRequired(),
+            'has_card'           => $customer->loyalty_card_number !== null,
+            'card_ok'            => $this->cardMatches($customer, $card),
         ];
     }
 
@@ -129,12 +136,27 @@ class LoyaltyService
      * before the sale is saved, so its payments add up. Checked again, with
      * the customer locked, when the points are taken (processSale).
      */
-    public function priceRedemption(?int $customerId, int $points, float $saleTotal, ?int $branchId, ?User $user): float
+    public function priceRedemption(?int $customerId, int $points, float $saleTotal, ?int $branchId, ?User $user, ?string $card = null): float
     {
         $customer = $customerId ? Customer::find($customerId) : null;
         $this->assertRedeemable($customer, $points, $saleTotal, $branchId, $user);
 
+        // The card is shown at the till: checked here, where the till's request is.
+        if ($this->settings()->cardRequired() && ! $this->cardMatches($customer, $card)) {
+            throw new \RuntimeException($customer->loyalty_card_number === null
+                ? "{$customer->name} has no loyalty card yet — give them one (Customers page) before paying with points."
+                : "Scan {$customer->name}'s loyalty card to pay with points.");
+        }
+
         return $this->calculator()->value($points);
+    }
+
+    /** Whether this card number (as scanned or typed) is the customer's. */
+    public function cardMatches(Customer $customer, ?string $card): bool
+    {
+        $card = LoyaltyCards::normalize($card);
+
+        return $card !== null && $customer->loyalty_card_number !== null && hash_equals($customer->loyalty_card_number, $card);
     }
 
     private function assertRedeemable(?Customer $customer, int $points, float $saleTotal, ?int $branchId, ?User $user): void
@@ -212,20 +234,22 @@ class LoyaltyService
             }
         }
 
-        // One email per sale: the points earned (mentioning any spent), or
-        // the points spent when nothing was earned.
+        // One message per sale each way: the points earned (mentioning any
+        // spent), or the points spent where the earned one isn't sent.
         $notifier = $this->notifier();
-        $recorded = $earn ? $notifier->record($customer, LoyaltyNotification::EVENT_EARNED, "sale:{$sale->id}:earned", [
-            'points' => $earn->points, 'balance_before' => $earn->balance_before, 'balance_after' => $earn->balance_after,
-            'reference' => $sale->reference, 'purchase_amount' => (float) $sale->total, 'branch' => $branch,
-            'redeemed_points' => $redemption ? -$redemption->points : 0, 'redeemed_value' => (float) ($redemption?->amount ?? 0),
-        ], $earn->id, $sale->id) : null;
-        if (! $recorded && $redemption) {
+        if ($earn) {
+            $notifier->record($customer, LoyaltyNotification::EVENT_EARNED, "sale:{$sale->id}:earned", [
+                'points' => $earn->points, 'balance_before' => $earn->balance_before, 'balance_after' => $earn->balance_after,
+                'reference' => $sale->reference, 'purchase_amount' => (float) $sale->total, 'branch' => $branch,
+                'redeemed_points' => $redemption ? -$redemption->points : 0, 'redeemed_value' => (float) ($redemption?->amount ?? 0),
+            ], $earn->id, $sale->id);
+        }
+        if ($redemption) {
             $notifier->record($customer, LoyaltyNotification::EVENT_REDEEMED, "sale:{$sale->id}:redeemed", [
                 'points' => -$redemption->points, 'value' => (float) $redemption->amount,
                 'balance_before' => $redemption->balance_before, 'balance_after' => $redemption->balance_after,
                 'reference' => $sale->reference, 'branch' => $branch,
-            ], $redemption->id, $sale->id);
+            ], $redemption->id, $sale->id, array_diff(LoyaltyNotification::CHANNELS, $earn ? $s->channels(LoyaltyNotification::EVENT_EARNED) : []));
         }
         if ($earn) {
             $this->milestones($customer, $earn);
@@ -430,7 +454,7 @@ class LoyaltyService
     public function sendExpiryWarnings(): int
     {
         $days = $this->settings()->expiryWarningDays();
-        if (! $this->settings()->emails(LoyaltyNotification::EVENT_EXPIRY) || $days <= 0) {
+        if (! $this->settings()->channels(LoyaltyNotification::EVENT_EXPIRY) || $days <= 0) {
             return 0;
         }
 
@@ -454,12 +478,18 @@ class LoyaltyService
         return $warned;
     }
 
-    /** The birthday bonus for members whose birthday is today (29 Feb counts as 28 Feb in other years). */
+    /**
+     * Members whose birthday is today (29 Feb counts as 28 Feb in other
+     * years) get the birthday bonus, if there is one, and the birthday
+     * message — WhatsApp or email, if either is on — with or without a bonus.
+     * Returns how many members it was their birthday for.
+     */
     public function awardBirthdays(?Carbon $today = null): int
     {
         $today ??= now();
         $points = $this->settings()->birthdayPoints();
-        if (! $this->settings()->enabled() || $points <= 0) {
+        $greet = $this->settings()->channels(LoyaltyNotification::EVENT_BIRTHDAY) !== [];
+        if (! $this->settings()->enabled() || ($points <= 0 && ! $greet)) {
             return 0;
         }
 
@@ -473,6 +503,15 @@ class LoyaltyService
                         continue;
                     }
                     $key = "customer:{$customer->id}:birthday:{$today->year}";
+                    if ($points <= 0) {
+                        // Just the wishes: the message's own key stops a second one this year.
+                        if ($this->notifier()->record($customer, LoyaltyNotification::EVENT_BIRTHDAY, $key, [
+                            'points' => 0, 'balance_after' => (int) $customer->loyalty_points,
+                        ])) {
+                            $awarded++;
+                        }
+                        continue;
+                    }
                     if ($this->ledger->find($key)) {
                         continue;
                     }

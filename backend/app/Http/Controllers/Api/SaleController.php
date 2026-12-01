@@ -160,6 +160,8 @@ class SaleController extends BaseApiController
             'payments.*.reference' => 'nullable|string',
             // A loyalty_points payment says how many points; the server prices them.
             'payments.*.points'  => 'nullable|integer|min:1',
+            // … and, when redeeming needs it, the member's card as the till scanned it.
+            'payments.*.card'    => 'nullable|string|max:60',
             'discount_type'  => 'nullable|in:fixed,percent',
             'discount_value' => 'nullable|numeric|min:0',
             'coupon_code'    => 'nullable|string',
@@ -534,6 +536,7 @@ class SaleController extends BaseApiController
             'payments.*.amount'    => 'required|numeric|min:0',
             'payments.*.reference' => 'nullable|string',
             'payments.*.points'    => 'nullable|integer|min:1',
+            'payments.*.card'      => 'nullable|string|max:60',
             // The customer picked at payment, for a tab opened without one.
             'customer_id'          => 'nullable|exists:customers,id',
             'currency_code'        => 'nullable|string|max:10',
@@ -691,7 +694,8 @@ class SaleController extends BaseApiController
         }
 
         $points = (int) $loyalty->sum('points');
-        $value = app(LoyaltyService::class)->priceRedemption($customerId, $points, $total, $branchId, $request->user());
+        $card = $loyalty->pluck('card')->filter()->first();
+        $value = app(LoyaltyService::class)->priceRedemption($customerId, $points, $total, $branchId, $request->user(), $card);
         $others = collect($payments)->where('method', '!=', 'loyalty_points')->values()->all();
 
         return [[...$others, ['method' => 'loyalty_points', 'amount' => $value, 'reference' => number_format($points) . ' points']], $points];

@@ -8,6 +8,7 @@ use App\Models\Branch;
 use App\Models\Customer;
 use App\Models\EcocashTransaction;
 use App\Models\EndOfDay;
+use App\Models\Expense;
 use App\Models\Layby;
 use App\Models\Salary;
 use App\Models\User;
@@ -20,7 +21,7 @@ use Illuminate\Support\Facades\DB;
  * for the owners, as at now.
  *
  * The system fills in what it records itself — stock and ingredients at cost,
- * the EcoCash float, salaries and commission not yet paid, layby deposits held
+ * the EcoCash float, salaries, commission and expenses not yet paid, layby deposits held
  * for customers, loyalty points customers can still spend. Everything else
  * (bank and cash balances, equipment, loans, capital put in) is entered as
  * BalanceSheetItem lines. The POS keeps no full double-entry ledger, so the
@@ -176,6 +177,15 @@ class BalanceSheet
         if ((int) $salaries->n > 0) {
             $lines['current_liabilities'][] = $this->autoLine('auto:salaries', 'Salaries not yet paid', (float) $salaries->total,
                 number_format((int) $salaries->n) . ' ' . ((int) $salaries->n === 1 ? 'payslip' : 'payslips') . ' marked pending, gross pay (PAYE and NSSA included)', '/salaries');
+        }
+
+        $bills = Expense::unpaid()
+            ->where('status', 'approved')
+            ->when($branchId, fn ($q) => $q->where('branch_id', $branchId))
+            ->selectRaw('COUNT(*) as n, COALESCE(SUM(amount), 0) as total')->first();
+        if ((int) $bills->n > 0) {
+            $lines['current_liabilities'][] = $this->autoLine('auto:expenses', 'Expenses not yet paid', (float) $bills->total,
+                number_format((int) $bills->n) . ' ' . ((int) $bills->n === 1 ? 'expense' : 'expenses') . ' recorded on the Expenses page and not marked paid', '/expenses');
         }
 
         $commission = DB::table('commissions')

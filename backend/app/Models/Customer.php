@@ -15,6 +15,7 @@ class Customer extends Model
         // loyalty_points changes only through App\Services\Loyalty\LoyaltyLedger,
         // which writes the ledger line for it; never set it from a request.
         'balance', 'credit_limit', 'loyalty_points', 'loyalty_enrolled_at', 'loyalty_emails', 'is_active', 'notes',
+        'loyalty_card_number', 'loyalty_whatsapp',
     ];
 
     protected $casts = [
@@ -24,8 +25,15 @@ class Customer extends Model
         'loyalty_points' => 'integer',
         'loyalty_enrolled_at' => 'datetime',
         'loyalty_emails' => 'boolean',
+        'loyalty_whatsapp' => 'boolean',
         'date_of_birth' => 'date:Y-m-d',
     ];
+
+    /** A card number is kept as scanned, without spaces or dashes and in capitals; empty means no card. */
+    public function setLoyaltyCardNumberAttribute($value): void
+    {
+        $this->attributes['loyalty_card_number'] = \App\Services\Loyalty\LoyaltyCards::normalize($value);
+    }
 
     public function isLoyaltyMember(): bool
     {

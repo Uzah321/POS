@@ -35,6 +35,13 @@ return [
         'url' => env('GOFISCAL_URL', 'https://api.gofiscal.app'),
     ],
 
+    // Loyalty messages through Meta's WhatsApp Cloud API. The number, account
+    // and token are set per site on Settings > WhatsApp (App\Support\WhatsApp\WhatsAppCloud).
+    'whatsapp' => [
+        'url' => env('WHATSAPP_API_URL', 'https://graph.facebook.com'),
+        'version' => env('WHATSAPP_API_VERSION', 'v23.0'),
+    ],
+
     'slack' => [
         'notifications' => [
             'bot_user_oauth_token' => env('SLACK_BOT_USER_OAUTH_TOKEN'),

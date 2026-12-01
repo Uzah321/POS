@@ -536,7 +536,7 @@ export default function HardwarePage() {
   const handleConnectBluetooth = async () => {
     try {
       const info = await connectBluetoothPrinter();
-      hw.update({ printerMode: 'webbluetooth', printerName: info.name });
+      hw.update({ printerMode: 'webbluetooth', printerName: info.name, printerBluetoothId: info.id });
       setBleConnected(true);
       toast.success(`Connected: ${info.name}`);
     } catch (e: any) {
@@ -547,7 +547,7 @@ export default function HardwarePage() {
   const handleDisconnectBluetooth = async () => {
     await disconnectBluetoothPrinter();
     setBleConnected(false);
-    hw.update({ printerMode: 'browser', printerName: '' });
+    hw.update({ printerMode: 'browser', printerName: '', printerBluetoothId: null });
     toast.success('Printer disconnected');
   };
 

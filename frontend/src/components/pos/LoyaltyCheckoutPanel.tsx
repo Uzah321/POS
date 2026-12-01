@@ -1,17 +1,22 @@
 import { useEffect, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Gift, Loader2, Search, UserPlus, X } from 'lucide-react';
+import { CreditCard, Gift, Loader2, Search, UserPlus, X } from 'lucide-react';
 import toast from 'react-hot-toast';
-import { customersApi, loyaltyApi } from '../../api';
+import { customersApi, loyaltyApi, type MemberDetails } from '../../api';
 import { pointsValue, type LoyaltyQuote } from '../../lib/loyalty';
 
-export interface LoyaltyRedeem { points: number; value: number }
+/** Points paying part of the sale — and the member's card, when redeeming needs it. */
+export interface LoyaltyRedeem { points: number; value: number; card?: string }
+
+/** A card number as the server keeps it: capitals, no spaces or dashes. */
+const cleanCard = (s: string) => s.replace(/[\s-]+/g, '').toUpperCase();
 
 /**
  * The customer and their loyalty points, in the till's payment step: find a
- * customer (name, phone or email) or sign up a new one, see their points and
- * what they're worth, and pay part of the sale with them. The till sends the
- * points; the server prices and takes them when the sale is saved.
+ * customer (name, phone, email, or by scanning their loyalty card) or sign up
+ * a new one, see their points and what they're worth, and pay part of the sale
+ * with them. The till sends the points (and the scanned card); the server
+ * prices and takes them when the sale is saved.
  */
 export default function LoyaltyCheckoutPanel({
   total, branchId, customerId, customerName, onCustomer, redeem, onRedeem, format, tone = 'slate',
@@ -29,25 +34,29 @@ export default function LoyaltyCheckoutPanel({
   tone?: 'slate' | 'gray';
 }) {
   const qc = useQueryClient();
-  const [mode, setMode] = useState<'idle' | 'search' | 'new'>('idle');
+  const [mode, setMode] = useState<'idle' | 'search' | 'new' | 'join'>('idle');
   const [query, setQuery] = useState('');
   const [pointsInput, setPointsInput] = useState(redeem.points ? String(redeem.points) : '');
+  // The loyalty card scanned for this customer, if any.
+  const [card, setCard] = useState<string | null>(redeem.card ?? null);
+  const [cardInput, setCardInput] = useState('');
   const totalCents = Math.round(total * 100);
 
   const quoteQuery = useQuery({
-    queryKey: ['loyalty-quote', customerId, totalCents, branchId],
-    queryFn: () => loyaltyApi.checkout(customerId as number, { total: totalCents / 100, ...(branchId ? { branch_id: branchId } : {}) })
+    queryKey: ['loyalty-quote', customerId, totalCents, branchId, card],
+    queryFn: () => loyaltyApi.checkout(customerId as number, { total: totalCents / 100, ...(branchId ? { branch_id: branchId } : {}), ...(card ? { card } : {}) })
       .then((r) => r.data?.data as LoyaltyQuote),
     enabled: !!customerId,
     retry: false,
     staleTime: 0,
   });
   const quote = customerId ? quoteQuery.data : undefined;
+  const needsCard = !!quote?.card_required && !quote.card_ok;
 
-  // Points asked for that the sale (or the customer) no longer allows come off.
+  // Points asked for that the sale (or the customer, or a missing card) no longer allows come off.
   useEffect(() => {
     if (!redeem.points) return;
-    if (!customerId || quoteQuery.isError || (quote && (!quote.can_redeem || redeem.points > quote.max_redeem_points))) {
+    if (!customerId || quoteQuery.isError || (quote && (!quote.can_redeem || redeem.points > quote.max_redeem_points || (quote.card_required && !quote.card_ok)))) {
       onRedeem({ points: 0, value: 0 });
       setPointsInput('');
     }
@@ -59,29 +68,46 @@ export default function LoyaltyCheckoutPanel({
     enabled: mode === 'search' && query.trim().length >= 2,
   });
 
-  const pick = (id: number | null, name: string) => {
+  const pick = (id: number | null, name: string, scannedCard: string | null = null) => {
     onCustomer(id, name);
     onRedeem({ points: 0, value: 0 });
     setPointsInput('');
+    setCard(scannedCard);
+    setCardInput('');
     setMode('idle');
     setQuery('');
   };
 
-  const enrol = useMutation({
-    mutationFn: () => loyaltyApi.enrol(customerId as number),
-    onSuccess: (r) => {
-      toast.success(r.data?.message ?? 'Joined');
-      qc.invalidateQueries({ queryKey: ['loyalty-quote'] });
+  // A scanner types the card number and presses Enter: find whose card it is.
+  const findCard = useMutation({
+    mutationFn: (number: string) => loyaltyApi.card(number).then((r) => r.data?.data),
+    onSuccess: (c, number) => {
+      if (c?.id) pick(c.id, c.name, cleanCard(number));
     },
-    onError: (e: any) => toast.error(e?.response?.data?.message ?? 'Could not enrol the customer'),
+    onError: (e: any) => {
+      if (e?.response?.status !== 404) toast.error(e?.response?.data?.message ?? 'Could not look up the card');
+    },
   });
+
+  const onSearchKey = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (e.key !== 'Enter') return;
+    e.preventDefault();
+    const typed = query.trim();
+    if (cleanCard(typed).length >= 4 && /^[A-Za-z0-9\s-]+$/.test(typed) && /\d/.test(typed)) findCard.mutate(typed);
+  };
 
   const setPoints = (text: string) => {
     const clean = text.replace(/\D/g, '');
     setPointsInput(clean);
     const n = parseInt(clean, 10) || 0;
-    const ok = quote && n > 0 && n <= quote.max_redeem_points && n >= Math.max(1, quote.min_redeem_points);
-    onRedeem(ok ? { points: n, value: pointsValue(n, quote!.point_value) } : { points: 0, value: 0 });
+    const ok = quote && !needsCard && n > 0 && n <= quote.max_redeem_points && n >= Math.max(1, quote.min_redeem_points);
+    onRedeem(ok ? { points: n, value: pointsValue(n, quote!.point_value), ...(card ? { card } : {}) } : { points: 0, value: 0 });
+  };
+
+  const scanCard = (e?: React.FormEvent) => {
+    e?.preventDefault();
+    const c = cleanCard(cardInput);
+    if (c) setCard(c);
   };
 
   const typed = parseInt(pointsInput, 10) || 0;
@@ -106,34 +132,53 @@ export default function LoyaltyCheckoutPanel({
       {!customerId && mode === 'search' && (
         <div className="space-y-2">
           <div className="flex items-center gap-2">
-            <input autoFocus value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Name, phone or email" className={inputCls} />
+            <input autoFocus value={query} onChange={(e) => setQuery(e.target.value)} onKeyDown={onSearchKey} placeholder="Scan loyalty card, or name / phone / email" className={inputCls} />
             <button type="button" onClick={() => { setMode('idle'); setQuery(''); }} aria-label="Close" className="w-9 h-9 flex-shrink-0 flex items-center justify-center rounded-lg text-slate-400 hover:bg-slate-200"><X size={16} /></button>
           </div>
-          {searching && <p className="text-xs text-slate-400 flex items-center gap-1"><Loader2 size={12} className="animate-spin" /> Searching…</p>}
-          {!searching && query.trim().length >= 2 && results.length === 0 && <p className="text-xs text-slate-500">No customer matches “{query.trim()}”.</p>}
+          {(searching || findCard.isPending) && <p className="text-xs text-slate-400 flex items-center gap-1"><Loader2 size={12} className="animate-spin" /> Searching…</p>}
+          {!searching && !findCard.isPending && query.trim().length >= 2 && results.length === 0 && <p className="text-xs text-slate-500">No customer or card matches “{query.trim()}”.</p>}
           {results.length > 0 && (
             <div className="max-h-40 overflow-y-auto rounded-lg border border-slate-200 bg-white divide-y divide-slate-100">
-              {results.map((c) => (
-                <button key={c.id} type="button" onClick={() => pick(c.id, c.name)} className="w-full text-left px-3 py-2 hover:bg-blue-50 touch-manipulation">
-                  <span className="text-sm font-medium text-slate-800">{c.name}</span>
-                  <span className="text-xs text-slate-400 ml-2">{[c.phone, c.email].filter(Boolean).join(' · ')}</span>
-                  {c.loyalty_enrolled_at && <span className="float-right text-xs font-semibold text-pink-600">{Number(c.loyalty_points || 0).toLocaleString()} pts</span>}
-                </button>
-              ))}
+              {results.map((c) => {
+                const byCard = !!c.loyalty_card_number && c.loyalty_card_number === cleanCard(query.trim());
+                return (
+                  <button key={c.id} type="button" onClick={() => pick(c.id, c.name, byCard ? c.loyalty_card_number : null)} className="w-full text-left px-3 py-2 hover:bg-blue-50 touch-manipulation">
+                    <span className="text-sm font-medium text-slate-800">{c.name}</span>
+                    <span className="text-xs text-slate-400 ml-2">{[c.phone, c.email].filter(Boolean).join(' · ')}</span>
+                    {c.loyalty_enrolled_at && <span className="float-right text-xs font-semibold text-pink-600">{Number(c.loyalty_points || 0).toLocaleString()} pts</span>}
+                  </button>
+                );
+              })}
             </div>
           )}
           <button type="button" onClick={() => setMode('new')} className="text-xs font-semibold text-blue-600 hover:underline flex items-center gap-1"><UserPlus size={13} /> New member</button>
         </div>
       )}
 
-      {!customerId && mode === 'new' && <NewMember onDone={(id, name) => pick(id, name)} onCancel={() => setMode('search')} inputCls={inputCls} />}
+      {!customerId && mode === 'new' && <MemberForm onDone={(id, name, c) => pick(id, name, c)} onCancel={() => setMode('search')} inputCls={inputCls} />}
 
-      {customerId && (
+      {customerId && mode === 'join' && quote && (
+        <MemberForm
+          existing={{ id: customerId, name: customerName || quote.customer.name, phone: quote.customer.phone, email: quote.customer.email }}
+          onDone={(_id, _name, c) => {
+            setMode('idle');
+            if (c) setCard(c);
+            qc.invalidateQueries({ queryKey: ['loyalty-quote'] });
+          }}
+          onCancel={() => setMode('idle')}
+          inputCls={inputCls}
+        />
+      )}
+
+      {customerId && mode !== 'join' && (
         <div className="space-y-2">
           <div className="flex items-center gap-2">
             <Gift size={18} className="text-pink-500 flex-shrink-0" />
             <div className="flex-1 min-w-0">
-              <p className="text-sm font-semibold text-slate-800 truncate">{customerName || quote?.customer?.name || 'Customer'}</p>
+              <p className="text-sm font-semibold text-slate-800 truncate">
+                {customerName || quote?.customer?.name || 'Customer'}
+                {card && quote?.card_ok && <CreditCard size={13} className="inline ml-1.5 text-emerald-600" aria-label="Card scanned" />}
+              </p>
               {quoteQuery.isLoading ? (
                 <p className="text-xs text-slate-400 flex items-center gap-1"><Loader2 size={11} className="animate-spin" /> Checking points…</p>
               ) : quoteQuery.isError ? (
@@ -148,14 +193,28 @@ export default function LoyaltyCheckoutPanel({
               ) : null}
             </div>
             {quote && !quote.member && quote.enabled && (
-              <button type="button" onClick={() => enrol.mutate()} disabled={enrol.isPending} className="h-8 px-3 rounded-lg bg-pink-600 text-white text-xs font-semibold hover:bg-pink-700 disabled:opacity-50 touch-manipulation">
-                {enrol.isPending ? <Loader2 size={13} className="animate-spin" /> : 'Join'}
+              <button type="button" onClick={() => setMode('join')} className="h-8 px-3 rounded-lg bg-pink-600 text-white text-xs font-semibold hover:bg-pink-700 touch-manipulation">
+                Join
               </button>
             )}
             <button type="button" onClick={() => pick(null, '')} aria-label="Remove customer" className="w-8 h-8 flex-shrink-0 flex items-center justify-center rounded-lg text-slate-400 hover:bg-slate-200"><X size={15} /></button>
           </div>
 
-          {quote?.can_redeem ? (
+          {quote?.can_redeem && needsCard ? (
+            quote.has_card ? (
+              <form onSubmit={scanCard} className="space-y-1">
+                <div className="flex items-center gap-2">
+                  <input value={cardInput} onChange={(e) => setCardInput(e.target.value)} placeholder="Scan their loyalty card" aria-label="Loyalty card" className={inputCls} />
+                  <button type="submit" disabled={!cleanCard(cardInput)} className="h-9 px-3 flex-shrink-0 rounded-lg bg-white border border-slate-200 text-xs font-semibold text-slate-700 hover:bg-slate-100 disabled:opacity-50 touch-manipulation">Check</button>
+                </div>
+                <p className={`text-xs ${card ? 'text-red-600' : 'text-slate-500'}`}>
+                  {card ? 'That isn\'t this member\'s card — scan the card they showed.' : `Scan the member's card to use their ${quote.balance.toLocaleString()} points.`}
+                </p>
+              </form>
+            ) : (
+              <p className="text-xs text-slate-500">Points can only be used with a loyalty card — give them one on the Customers page.</p>
+            )
+          ) : quote?.can_redeem ? (
             <div className="space-y-1">
               <div className="flex items-center gap-2">
                 <input inputMode="numeric" value={pointsInput} onChange={(e) => setPoints(e.target.value)} placeholder="Points to use" aria-label="Points to use" className={inputCls} />
@@ -180,53 +239,95 @@ export default function LoyaltyCheckoutPanel({
   );
 }
 
-/** Signs up a new member — or, when their phone or email is already on file, offers that customer instead. */
-function NewMember({ onDone, onCancel, inputCls }: { onDone: (id: number, name: string) => void; onCancel: () => void; inputCls: string }) {
-  const [form, setForm] = useState({ name: '', phone: '', email: '', date_of_birth: '' });
-  const [existing, setExisting] = useState<{ id: number; name: string } | null>(null);
-  const set = (k: keyof typeof form) => (e: React.ChangeEvent<HTMLInputElement>) => setForm((f) => ({ ...f, [k]: e.target.value }));
+/**
+ * Signs up a member: a new customer, or an existing one joining (`existing`).
+ * Their phone number (messages go to it on WhatsApp) and date of birth
+ * (birthday wishes) are needed; their loyalty card is scanned, or a new
+ * number issued. A new customer whose phone or email is already on file is
+ * offered instead.
+ */
+function MemberForm({ existing, onDone, onCancel, inputCls }: {
+  existing?: { id: number; name: string; phone?: string | null; email?: string | null };
+  onDone: (id: number, name: string, card: string | null) => void;
+  onCancel: () => void;
+  inputCls: string;
+}) {
+  const [form, setForm] = useState({
+    name: existing?.name ?? '', phone: existing?.phone ?? '', email: existing?.email ?? '', date_of_birth: '', card: '', whatsapp: true,
+  });
+  const [duplicate, setDuplicate] = useState<{ id: number; name: string } | null>(null);
+  const set = (k: 'name' | 'phone' | 'email' | 'date_of_birth' | 'card') => (e: React.ChangeEvent<HTMLInputElement>) => setForm((f) => ({ ...f, [k]: e.target.value }));
 
-  const register = useMutation({
-    mutationFn: () => loyaltyApi.register({
-      name: form.name.trim(),
-      ...(form.phone.trim() ? { phone: form.phone.trim() } : {}),
-      ...(form.email.trim() ? { email: form.email.trim() } : {}),
-      ...(form.date_of_birth ? { date_of_birth: form.date_of_birth } : {}),
-    }),
+  const issue = useMutation({
+    mutationFn: () => loyaltyApi.newCard().then((r) => r.data?.data?.number as string),
+    onSuccess: (number) => setForm((f) => ({ ...f, card: number })),
+    onError: () => toast.error('Could not get a new card number'),
+  });
+
+  const save = useMutation({
+    mutationFn: () => {
+      const details: MemberDetails = {
+        phone: form.phone.trim(),
+        date_of_birth: form.date_of_birth,
+        loyalty_whatsapp: form.whatsapp,
+        ...(form.email.trim() ? { email: form.email.trim() } : {}),
+        ...(cleanCard(form.card) ? { loyalty_card_number: cleanCard(form.card) } : {}),
+      };
+      return existing ? loyaltyApi.enrol(existing.id, details) : loyaltyApi.register({ name: form.name.trim(), ...details });
+    },
     onSuccess: (r) => {
       toast.success(r.data?.message ?? 'Member added');
-      onDone(r.data.data.id, r.data.data.name);
+      const saved = r.data.data;
+      onDone(saved.id, saved.name, saved.loyalty_card_number ?? null);
     },
     onError: (e: any) => {
-      if (e?.response?.status === 409) setExisting(e.response.data.data);
-      toast.error(e?.response?.data?.message ?? 'Could not add the member');
+      if (e?.response?.status === 409) setDuplicate(e.response.data.data);
+      toast.error(e?.response?.data?.message ?? 'Could not add the member', { duration: 6000 });
     },
   });
 
-  const canSave = form.name.trim() !== '' && (form.phone.trim() !== '' || form.email.trim() !== '');
+  const canSave = form.name.trim() !== '' && form.phone.trim() !== '' && form.date_of_birth !== '' && !save.isPending;
+  const today = new Date().toISOString().slice(0, 10);
 
   return (
     <div className="space-y-2">
-      <input autoFocus value={form.name} onChange={set('name')} placeholder="Full name *" className={inputCls} />
+      {existing ? (
+        <p className="text-sm font-semibold text-slate-800">{existing.name} joins the programme</p>
+      ) : (
+        <input autoFocus value={form.name} onChange={set('name')} placeholder="Full name *" className={inputCls} />
+      )}
       <div className="grid grid-cols-2 gap-2">
-        <input value={form.phone} onChange={set('phone')} placeholder="Phone" inputMode="tel" className={inputCls} />
-        <input value={form.email} onChange={set('email')} placeholder="Email (for points emails)" type="email" className={inputCls} />
+        <input value={form.phone} onChange={set('phone')} placeholder="Phone (WhatsApp) *" inputMode="tel" className={inputCls} />
+        <label className="relative block">
+          <span className="absolute left-3 -top-1.5 px-1 bg-white text-[10px] text-slate-400 leading-none">Date of birth *</span>
+          <input type="date" value={form.date_of_birth} max={today} onChange={set('date_of_birth')} aria-label="Date of birth" className={inputCls} />
+        </label>
       </div>
-      <label className="flex items-center gap-2 text-xs text-slate-500">
-        Birthday <input type="date" value={form.date_of_birth} onChange={set('date_of_birth')} className={`${inputCls} !w-auto`} />
+      <input value={form.email} onChange={set('email')} placeholder="Email (optional)" type="email" className={inputCls} />
+      <div className="flex items-center gap-2">
+        <input value={form.card} onChange={set('card')} onKeyDown={(e) => { if (e.key === 'Enter') e.preventDefault(); }}
+          placeholder="Scan their loyalty card" aria-label="Loyalty card number" className={inputCls} />
+        <button type="button" onClick={() => issue.mutate()} disabled={issue.isPending} title="For a card you'll print: a number no one has"
+          className="h-9 px-3 flex-shrink-0 rounded-lg bg-white border border-slate-200 text-xs font-semibold text-slate-700 hover:bg-slate-100 disabled:opacity-50 touch-manipulation whitespace-nowrap">
+          {issue.isPending ? <Loader2 size={13} className="animate-spin" /> : 'New number'}
+        </button>
+      </div>
+      <label className="flex items-start gap-2 text-xs text-slate-600">
+        <input type="checkbox" checked={form.whatsapp} onChange={(e) => setForm((f) => ({ ...f, whatsapp: e.target.checked }))} className="mt-0.5" />
+        <span>They agree to get WhatsApp messages from us — points, rewards and birthday wishes.</span>
       </label>
-      {existing && (
-        <button type="button" onClick={() => onDone(existing.id, existing.name)} className="w-full h-9 rounded-lg bg-blue-50 text-blue-700 text-sm font-semibold hover:bg-blue-100">
-          Use {existing.name}
+      {duplicate && (
+        <button type="button" onClick={() => onDone(duplicate.id, duplicate.name, null)} className="w-full h-9 rounded-lg bg-blue-50 text-blue-700 text-sm font-semibold hover:bg-blue-100">
+          Use {duplicate.name}
         </button>
       )}
       <div className="flex gap-2">
         <button type="button" onClick={onCancel} className="flex-1 h-9 rounded-lg border border-slate-200 bg-white text-sm font-semibold text-slate-600">Back</button>
-        <button type="button" onClick={() => register.mutate()} disabled={!canSave || register.isPending} className="flex-1 h-9 rounded-lg bg-pink-600 text-white text-sm font-semibold disabled:opacity-50 flex items-center justify-center gap-1.5">
-          {register.isPending && <Loader2 size={13} className="animate-spin" />} Add member
+        <button type="button" onClick={() => save.mutate()} disabled={!canSave} className="flex-1 h-9 rounded-lg bg-pink-600 text-white text-sm font-semibold disabled:opacity-50 flex items-center justify-center gap-1.5">
+          {save.isPending && <Loader2 size={13} className="animate-spin" />} {existing ? 'Join' : 'Add member'}
         </button>
       </div>
-      <p className="text-[11px] text-slate-400">A phone number or email is needed, so the same person isn't signed up twice.</p>
+      <p className="text-[11px] text-slate-400">Phone and date of birth are needed: messages go on WhatsApp, and birthdays get wishes. No card yet? Leave it empty — one can be added on the Customers page.</p>
     </div>
   );
 }

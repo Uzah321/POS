@@ -31,6 +31,8 @@ const CATEGORY_COLORS: Record<string, string> = {
   loan:               'bg-pink-100 text-pink-700',
   utilities:          'bg-gray-100 text-gray-700',
   other:              'bg-slate-100 text-slate-700',
+  // Paid expenses, put here by the Expenses page.
+  expense:            'bg-amber-100 text-amber-800',
 };
 
 const schema = z.object({
@@ -297,19 +299,24 @@ export default function CashflowPage() {
                         {e.flow_type === 'inflow' ? '+ In' : '- Out'}
                       </span>
                     </td>
-                    <td className="px-4 py-3"><span className={`inline-flex px-2 py-0.5 rounded-full text-xs font-medium ${CATEGORY_COLORS[e.category] ?? 'bg-gray-100 text-gray-700'}`}>{CATEGORIES.find(c => c.value === e.category)?.label ?? e.category}</span></td>
+                    <td className="px-4 py-3"><span className={`inline-flex px-2 py-0.5 rounded-full text-xs font-medium ${CATEGORY_COLORS[e.category] ?? 'bg-gray-100 text-gray-700'}`}>{CATEGORIES.find(c => c.value === e.category)?.label ?? (e.category === 'expense' ? 'Expense' : e.category)}</span></td>
                     <td className="px-4 py-3 text-sm text-gray-800 max-w-[200px] truncate">{e.description}</td>
                     <td className={`px-4 py-3 text-sm font-semibold ${e.flow_type === 'inflow' ? 'text-green-600' : 'text-red-600'}`}>{e.flow_type === 'inflow' ? '+' : '-'}${Number(e.amount).toFixed(2)}</td>
                     <td className="px-4 py-3 text-sm text-gray-500">{e.currency}</td>
                     <td className="px-4 py-3 text-sm text-gray-500 capitalize">{e.payment_method?.replace('_', ' ')}</td>
                     <td className="px-4 py-3 text-sm text-gray-500">{e.branch?.name}</td>
                     <td className="px-4 py-3">
-                      <RowActionsMenu
-                        actions={[
-                          { label: 'Edit', icon: <Edit size={14} />, onClick: () => setModal({ open: true, entry: e }) },
-                          { label: 'Delete', icon: <Trash2 size={14} />, danger: true, onClick: () => { if (confirm('Delete this entry?')) deleteMutation.mutate(e.id); } },
-                        ]}
-                      />
+                      {e.expense_id ? (
+                        // A paid expense: it follows the expense, so it changes on the Expenses page.
+                        <span className="text-xs text-gray-400 whitespace-nowrap" title="Change it, or mark it not paid, on the Expenses page">From Expenses</span>
+                      ) : (
+                        <RowActionsMenu
+                          actions={[
+                            { label: 'Edit', icon: <Edit size={14} />, onClick: () => setModal({ open: true, entry: e }) },
+                            { label: 'Delete', icon: <Trash2 size={14} />, danger: true, onClick: () => { if (confirm('Delete this entry?')) deleteMutation.mutate(e.id); } },
+                          ]}
+                        />
+                      )}
                     </td>
                   </tr>
                 ))}

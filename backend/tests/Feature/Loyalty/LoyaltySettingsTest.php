@@ -93,6 +93,27 @@ class LoyaltySettingsTest extends LoyaltyTestCase
             ->assertJsonPath('data.errors', []);
     }
 
+    public function test_loyalty_is_off_until_switched_on_in_settings(): void
+    {
+        Setting::whereIn('key', ['loyalty_enabled', 'loyalty_auto_enrol'])->delete();
+        $this->sell([[$this->product(30.00)]])->assertCreated();
+
+        $this->assertNull($this->customer->fresh()->loyalty_enrolled_at);
+        $this->assertSame(0, $this->balance());
+        $this->actingAs($this->cashier, 'sanctum')->postJson("/api/loyalty/customers/{$this->customer->id}/enrol", ['date_of_birth' => '1990-01-01'])
+            ->assertUnprocessable()->assertJsonPath('message', 'The loyalty programme is switched off (Settings > Loyalty).');
+    }
+
+    public function test_customers_join_only_when_signed_up_by_default(): void
+    {
+        Setting::where('key', 'loyalty_auto_enrol')->delete();
+        $this->settings(['loyalty_spend_threshold' => 10]);
+        $this->sell([[$this->product(30.00)]])->assertCreated();
+
+        $this->assertNull($this->customer->fresh()->loyalty_enrolled_at);
+        $this->assertSame(0, $this->balance());
+    }
+
     public function test_joining_at_the_till_never_makes_a_second_customer(): void
     {
         $this->actingAs($this->cashier, 'sanctum')->postJson('/api/loyalty/customers', ['name' => 'Tendai M', 'phone' => '+263 77 123 4567'])

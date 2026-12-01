@@ -240,7 +240,7 @@ export default function MySalesPage() {
                     </div>
                     <p className="text-xs text-gray-400 mt-0.5">
                       {format(new Date(sale.created_at), 'dd MMM yyyy, HH:mm')}
-                      {itemCount > 0 && ` Ã‚Â· ${itemCount} item${itemCount !== 1 ? 's' : ''}`}
+                      {itemCount > 0 && ` · ${itemCount} item${itemCount !== 1 ? 's' : ''}`}
                     </p>
                   </div>
                   <div className="text-right flex-shrink-0">

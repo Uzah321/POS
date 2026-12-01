@@ -3,6 +3,7 @@
 namespace App\Services\DayEnd;
 
 use App\Models\CurrencyExchange;
+use App\Models\Expense;
 use App\Models\Sale;
 use App\Models\ShiftEnd;
 use App\Models\User;
@@ -14,7 +15,8 @@ use Illuminate\Support\Facades\DB;
 /**
  * A cashier's shift so far — since their last cash-up, or the start of today:
  * what they sold and how it was paid, their refunds, the exchanges made in
- * their drawer, and the cash the drawer should hold in each currency. The
+ * their drawer, expenses paid out of it, and the cash the drawer should hold
+ * in each currency. The
  * Cash-up page, submitting a cash-up and the exchange form all read it here.
  * Amounts are in the base currency (USD) unless a line says otherwise.
  */
@@ -57,7 +59,15 @@ class CashUpReport
             ->orderBy('exchanged_at')
             ->get();
 
-        $cash = CashByCurrency::expected($sales, $refundRows, $refunds['by_refund'], $exchanges);
+        // Expenses paid out of this drawer this shift.
+        $paidOut = Expense::with('category:id,name')
+            ->where('paid_from', 'till')
+            ->where('drawer_user_id', $cashier->id)
+            ->where('paid_at', '>=', $start)
+            ->orderBy('paid_at')
+            ->get();
+
+        $cash = CashByCurrency::expected($sales, $refundRows, $refunds['by_refund'], $exchanges, $paidOut);
         $drawer = CashByCurrency::reconcile($cash['lines'], $counted);
 
         return [
@@ -81,6 +91,7 @@ class CashUpReport
             'variance'                  => $drawer['variance_base'],
             'unrecorded_currency_sales' => $cash['unrecorded'],
             'exchanges'                 => $exchanges->map(fn ($e) => $this->exchangeLine($e))->values(),
+            'paid_out'                  => $paidOut->map(fn ($e) => $this->paidOutLine($e))->values(),
             'sales'                     => $sales->map(fn ($s) => [
                 'id'           => $s->id,
                 'reference'    => $s->reference ?? '#' . $s->id,
@@ -90,6 +101,22 @@ class CashUpReport
                 'currency'     => $s->currency_code,
                 'payments'     => $s->payments->map(fn ($p) => ['method' => $p->method, 'amount' => $p->amount, 'currency' => $p->currency_code]),
             ])->values(),
+        ];
+    }
+
+    /** An expense paid out of a drawer, in the currency the cash went out in. */
+    public function paidOutLine(Expense $e): array
+    {
+        return [
+            'id'          => $e->id,
+            'reference'   => $e->reference,
+            'time'        => $e->paid_at?->toIso8601String(),
+            'description' => $e->description,
+            'category'    => $e->category?->name,
+            'currency'    => $e->paid_currency ?: 'USD',
+            'amount'      => $e->paidAmount(),
+            'base'        => (float) $e->amount,
+            'by'          => $e->drawerUser?->name,
         ];
     }
 

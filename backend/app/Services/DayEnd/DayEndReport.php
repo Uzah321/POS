@@ -73,7 +73,15 @@ class DayEndReport
             ->when($closedAt, fn ($q) => $q->where('exchanged_at', '<=', $closedAt))
             ->orderBy('exchanged_at')
             ->get();
-        $cash = CashByCurrency::expected($sales, $refundRows, $refunds['by_refund'], $exchanges);
+        // Expenses paid out of the branch's drawers that day (up to the close).
+        $paidOut = Expense::with('category:id,name', 'drawerUser:id,name')
+            ->where('paid_from', 'till')
+            ->when($branchId, fn ($q) => $q->where('branch_id', $branchId))
+            ->whereDate('paid_at', $date)
+            ->when($closedAt, fn ($q) => $q->where('paid_at', '<=', $closedAt))
+            ->orderBy('paid_at')
+            ->get();
+        $cash = CashByCurrency::expected($sales, $refundRows, $refunds['by_refund'], $exchanges, $paidOut);
         // A closed day: compared with the count it was closed with, at the rates used then.
         $kept = collect($closed?->currency_counts ?? []);
         $keptCounts = $kept->filter(fn ($l) => ($l['counted'] ?? null) !== null);
@@ -123,6 +131,7 @@ class DayEndReport
             'cash_by_currency'   => $drawer['lines'],
             'unrecorded_currency_sales' => $cash['unrecorded'],
             'exchanges'          => $exchanges->map(fn ($e) => app(CashUpReport::class)->exchangeLine($e))->values(),
+            'paid_out'           => $paidOut->map(fn ($e) => app(CashUpReport::class)->paidOutLine($e))->values(),
             'total_expenses'     => $costs['expenses'],
             'total_salaries'     => $costs['salaries'],
             'total_rent_paid'    => $costs['rent'],
@@ -217,10 +226,11 @@ class DayEndReport
                 'as_points'      => (float) ($refunds['by_refund'][$r->id] ?? 0),
                 'in_cash'        => (float) $r->amount - (float) ($refunds['by_refund'][$r->id] ?? 0),
             ])->values(),
+            // Paid that day — what the day's totals deduct.
             'expenses' => Expense::with('category:id,name')
                 ->where('status', 'approved')
                 ->when($branchId, fn ($q) => $q->where('branch_id', $branchId))
-                ->whereDate('expense_date', $date)
+                ->whereDate('paid_on', $date)
                 ->orderBy('id')
                 ->get()
                 ->map(fn ($e) => [
@@ -228,6 +238,7 @@ class DayEndReport
                     'description'    => $e->description,
                     'category'       => $e->category?->name,
                     'payment_method' => $e->payment_method,
+                    'paid_from'      => $e->paid_from,
                     'amount'         => (float) $e->amount,
                 ])->values(),
         ];

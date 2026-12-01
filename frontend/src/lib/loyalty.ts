@@ -18,6 +18,11 @@ export interface LoyaltyQuote {
   max_redeem_points: number;
   max_redeem_value: number;
   message: string | null;
+  /** Points are redeemed only with the member's card scanned (Settings > Loyalty). */
+  card_required: boolean;
+  has_card: boolean;
+  /** The card the till sent is this member's. */
+  card_ok: boolean;
   customer: { id: number; name: string; phone?: string | null; email?: string | null };
 }
 
@@ -57,6 +62,11 @@ export const LOYALTY_SOURCE_LABEL: Record<string, string> = {
   birthday: 'Birthday bonus',
   expiry: 'Expired',
   legacy: 'Earlier',
+};
+
+export const LOYALTY_CHANNEL_LABEL: Record<string, string> = {
+  whatsapp: 'WhatsApp',
+  email: 'Email',
 };
 
 export const LOYALTY_EVENT_LABEL: Record<string, string> = {

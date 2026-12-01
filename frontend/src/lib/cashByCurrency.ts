@@ -13,6 +13,8 @@ export interface CurrencyLine {
   refunds_out: number;
   exchanged_out: number;
   exchanged_in: number;
+  /** Expenses paid out of the drawer, in this currency. */
+  paid_out?: number;
   expected: number;
   counted: number | null;
   variance: number | null;

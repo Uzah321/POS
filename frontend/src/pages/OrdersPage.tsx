@@ -118,7 +118,7 @@ function OrderCard({
       </div>
 
       {order.customer && (
-        <p className="text-xs text-gray-500">Ã°Å¸'Â¤ {order.customer.name}</p>
+        <p className="text-xs text-gray-500">👤 {order.customer.name}</p>
       )}
 
       <div className="space-y-1">

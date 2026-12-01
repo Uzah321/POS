@@ -12,6 +12,7 @@ function makeup(l: CurrencyLine): string {
     l.refunds_out ? `refunded ${inCurrency(l.symbol, l.refunds_out)}` : '',
     l.exchanged_in ? `exchanged in ${inCurrency(l.symbol, l.exchanged_in)}` : '',
     l.exchanged_out ? `exchanged out ${inCurrency(l.symbol, l.exchanged_out)}` : '',
+    l.paid_out ? `paid out for expenses ${inCurrency(l.symbol, l.paid_out)}` : '',
   ].filter(Boolean);
   return parts.join(' · ');
 }

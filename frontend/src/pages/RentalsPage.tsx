@@ -249,7 +249,8 @@ function PaymentModal({ rental, onClose }: { rental: any; onClose: () => void })
                   <div key={p.id} className="flex justify-between items-center text-sm bg-gray-50 rounded-lg px-3 py-2">
                     <div>
                       <span className="font-medium text-gray-800">{p.period}</span>
-                      <span className="text-gray-400 ml-2">Ã‚Â· {format(new Date(p.payment_date), 'dd MMM yyyy')}</span>
+                      <span className="text-gray-400 ml-2">· {format(new Date(p.payment_date), 'dd MMM yyyy')}</span>
+                      {p.expense_id && <span className="ml-2 text-xs text-amber-700" title="Recorded as a rent expense on the Expenses page">· from Expenses</span>}
                     </div>
                     <span className="font-semibold text-green-700">${Number(p.amount).toFixed(2)}</span>
                   </div>

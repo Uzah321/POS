@@ -25,6 +25,8 @@ export interface HardwareConfig {
   printerProductId: number | null;
   // 'webusb' / 'webbluetooth': the connected device's name (display only).
   printerName: string;
+  // 'webbluetooth': the browser's id for the printer, to find it again after Core is reopened.
+  printerBluetoothId?: string | null;
   // 'system': every bill prints on each of these.
   receiptPrinters: ChosenPrinter[];
   // Mode 'system' in a browser: the program on this computer that reaches
@@ -38,6 +40,7 @@ export interface HardwareConfig {
   kitchenPrinterEnabled: boolean;
   kitchenPrinterMode: PrinterMode;
   kitchenPrinterName: string;
+  kitchenPrinterBluetoothId?: string | null;
   kitchenPrinterVendorId: number | null;
   kitchenPrinterProductId: number | null;
   // 'system': each ticket prints on every one of these that takes any of its lines.

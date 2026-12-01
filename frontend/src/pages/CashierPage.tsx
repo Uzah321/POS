@@ -19,6 +19,7 @@ import LoyaltyCheckoutPanel, { type LoyaltyRedeem } from '../components/pos/Loya
 import { loyaltyEnabled, paidWithPoints } from '../lib/loyalty';
 import { effectiveTaxRate } from '../lib/taxSettings';
 import { useServerHealth, isLocalServer } from '../hooks/useServerHealth';
+import { usePrinterReconnect } from '../hooks/usePrinterReconnect';
 import CashNotesPad from '../components/ui/CashNotesPad';
 import OnScreenKeyboard from '../components/ui/OnScreenKeyboard';
 import NumericKeypad from '../components/ui/NumericKeypad';
@@ -114,6 +115,8 @@ export default function CashierPage() {
     ? toKg(editingScaleReading.weight) : null;
 
   const { isServerUp: isOnline } = useServerHealth();
+  // This till's saved USB / Bluetooth printers, opened again after a reload or restart.
+  usePrinterReconnect();
 
   // Clock
   useEffect(() => {
@@ -549,7 +552,7 @@ export default function CashierPage() {
     })),
     // Points pay their part first (the server prices them); the chosen method pays the rest.
     payments: [
-      ...(pointsUsd > 0 ? [{ method: 'loyalty_points', points: loyaltyRedeem.points, amount: pointsUsd }] : []),
+      ...(pointsUsd > 0 ? [{ method: 'loyalty_points', points: loyaltyRedeem.points, amount: pointsUsd, ...(loyaltyRedeem.card ? { card: loyaltyRedeem.card } : {}) }] : []),
       ...(pointsUsd <= 0 || cart.total() - pointsUsd > 0.0000005 ? [{ method: payMethod, amount: Math.max(0, cart.total() - pointsUsd) }] : []),
     ],
     // The currency the till took the payment in, so cash is counted per currency at cash-up.

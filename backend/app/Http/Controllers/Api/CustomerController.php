@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Api;
 
 use App\Models\Customer;
+use App\Services\Loyalty\LoyaltyCards;
 use Illuminate\Http\Request;
 use Illuminate\Validation\Rule;
 
@@ -14,9 +15,11 @@ class CustomerController extends BaseApiController
         $query = Customer::when($branchId, fn($q) => $q->where('branch_id', $branchId))
             ->when($request->search, function ($q) use ($request) {
                 $s = '%' . mb_strtolower($request->search) . '%';
-                $q->whereRaw('LOWER(name) LIKE ?', [$s])
+                // Grouped, so the branch filter above still applies to every match.
+                $q->where(fn ($w) => $w->whereRaw('LOWER(name) LIKE ?', [$s])
                   ->orWhereRaw('LOWER(email) LIKE ?', [$s])
-                  ->orWhereRaw('LOWER(phone) LIKE ?', [$s]);
+                  ->orWhereRaw('LOWER(phone) LIKE ?', [$s])
+                  ->when(LoyaltyCards::normalize($request->search), fn ($c, $card) => $c->orWhere('loyalty_card_number', $card)));
             })
             ->when(isset($request->is_active), fn($q) => $q->where('is_active', $request->boolean('is_active')));
 
@@ -41,10 +44,15 @@ class CustomerController extends BaseApiController
             'id_number'    => 'nullable|string',
             'date_of_birth' => 'nullable|date|before:today',
             'loyalty_emails' => 'boolean',
+            'loyalty_whatsapp' => 'boolean',
+            'loyalty_card_number' => 'nullable|string|max:60',
             'credit_limit' => 'nullable|numeric|min:0',
             'notes'        => 'nullable|string',
         ]);
         $data['branch_id'] = $branchId;
+        if ($problem = $this->cardProblem($data)) {
+            return $this->error($problem, 422, ['loyalty_card_number' => [$problem]]);
+        }
 
         $customer = Customer::create($data);
         return $this->success($customer, 'Customer created', 201);
@@ -66,13 +74,33 @@ class CustomerController extends BaseApiController
             'id_number'    => 'nullable|string',
             'date_of_birth' => 'nullable|date|before:today',
             'loyalty_emails' => 'boolean',
+            'loyalty_whatsapp' => 'boolean',
+            'loyalty_card_number' => 'nullable|string|max:60',
             'credit_limit' => 'nullable|numeric|min:0',
             'is_active'    => 'boolean',
             'notes'        => 'nullable|string',
         ]);
 
+        if ($problem = $this->cardProblem($data, $customer->id)) {
+            return $this->error($problem, 422, ['loyalty_card_number' => [$problem]]);
+        }
+
         $customer->update($data);
         return $this->success($customer, 'Customer updated');
+    }
+
+    /** What's wrong with the loyalty card number being saved: not a card number, or someone else's card. */
+    private function cardProblem(array $data, ?int $customerId = null): ?string
+    {
+        if (! array_key_exists('loyalty_card_number', $data)) {
+            return null;
+        }
+        if ($problem = LoyaltyCards::problem($data['loyalty_card_number'])) {
+            return $problem;
+        }
+        $holder = LoyaltyCards::holder($data['loyalty_card_number'], $customerId);
+
+        return $holder ? 'Loyalty card ' . LoyaltyCards::normalize($data['loyalty_card_number']) . " already belongs to {$holder->name}." : null;
     }
 
     public function destroy(Customer $customer): \Illuminate\Http\JsonResponse

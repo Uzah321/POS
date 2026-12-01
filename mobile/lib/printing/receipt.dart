@@ -237,7 +237,30 @@ const _boldOff = [_esc, 0x45, 0x00];
 const _doubleOn = [_gs, 0x21, 0x11];
 const _sizeOff = [_gs, 0x21, 0x00];
 const _tripleOn = [_gs, 0x21, 0x22];
+const _tallOn = [_gs, 0x21, 0x01]; // double height only: tall, a full line of characters
 const _cut = [_gs, 0x56, 0x42, 0x00];
+
+/// Word-wraps to [width] columns; a word longer than a line is split.
+List<String> _wrap(String text, int width) {
+  final lines = <String>[];
+  var current = '';
+  for (final word in text.split(RegExp(r'\s+')).where((w) => w.isNotEmpty)) {
+    if (current.isEmpty) {
+      current = word;
+    } else if (current.length + 1 + word.length <= width) {
+      current = '$current $word';
+    } else {
+      lines.add(current);
+      current = word;
+    }
+    while (current.length > width) {
+      lines.add(current.substring(0, width));
+      current = current.substring(width);
+    }
+  }
+  if (current.isNotEmpty) lines.add(current);
+  return lines.isEmpty ? [''] : lines;
+}
 
 /// Receipt printers print single-byte text; anything else becomes its nearest plain-letter form.
 List<int> _ascii(String s) {
@@ -312,17 +335,28 @@ Uint8List buildEscPos(Receipt d, {Uint8List? logo, int width = 32}) {
     add(_boldOff);
     out.addByte(_lf);
   }
-  add(_doubleOn);
-  line(cut(d.storeName, w ~/ 2));
+  // The shop's name as big as it fits, never cut short ("Abroad Enterprises
+  // Pvt Ltd" once printed as "Abroad Enterpri."): double width and height on
+  // up to two lines of half the characters, whole words to a line; otherwise
+  // double height alone, which keeps a full line of characters.
+  final half = w ~/ 2;
+  final wide = _wrap(d.storeName, half);
+  if (wide.length <= 2 && d.storeName.split(RegExp(r'\s+')).every((word) => word.length <= half)) {
+    add(_doubleOn);
+    wide.forEach(line);
+  } else {
+    add(_tallOn);
+    _wrap(d.storeName, w).forEach(line);
+  }
   add(_sizeOff);
   if (d.branchName != null && d.branchName!.isNotEmpty && d.branchName != d.storeName) {
     add(_boldOn);
-    line(cut(d.branchName!, w));
+    _wrap(d.branchName!, w).forEach(line);
     add(_boldOff);
   }
   if (d.shows('receipt_show_address')) {
     for (final seg in (d.address ?? '').split(RegExp(r'[,\n]')).map((s) => s.trim()).where((s) => s.isNotEmpty)) {
-      line(cut(seg, w));
+      _wrap(seg, w).forEach(line);
     }
   }
   divider();

@@ -1028,7 +1028,7 @@ export default function POSPage() {
     }
 
     // Points pay their part first (the server prices them); the rest is paid as usual.
-    const pointsLine = pointsUsd > 0 ? [{ method: 'loyalty_points', points: loyaltyRedeem.points, amount: pointsUsd }] : [];
+    const pointsLine = pointsUsd > 0 ? [{ method: 'loyalty_points', points: loyaltyRedeem.points, amount: pointsUsd, ...(loyaltyRedeem.card ? { card: loyaltyRedeem.card } : {}) }] : [];
     let paymentsPayload: Array<{method: string; amount: number; points?: number}>;
     if (isSplitPayment) {
       if (splitPayments.length === 0 && payDue > 0) { toast.error('Add at least one payment'); return; }

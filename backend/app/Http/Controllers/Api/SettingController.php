@@ -3,6 +3,7 @@ use App\Models\Setting;
 use App\Services\Fiscal\ZimraVatRates;
 use App\Services\Loyalty\LoyaltySettings;
 use App\Support\StoreMailer;
+use App\Support\WhatsApp\WhatsAppCloud;
 use Illuminate\Http\Request;
 
 class SettingController extends BaseApiController
@@ -43,14 +44,19 @@ class SettingController extends BaseApiController
      * Settings pages before Nov 2026 sent back every key they had loaded, so
      * these would go back to whatever that page had read.
      */
-    private const SYSTEM_KEYS = ['data_reset_at', 'license_key', 'license_state'];
+    private const SYSTEM_KEYS = ['data_reset_at', 'license_key', 'license_state', WhatsAppCloud::VERIFY_TOKEN_KEY];
+
+    /** Saved but never sent back to a browser — only whether there is one, as `<key>_set`. */
+    private const WRITE_ONLY = [...StoreMailer::WRITE_ONLY, ...WhatsAppCloud::WRITE_ONLY];
 
     public function index(Request $request): \Illuminate\Http\JsonResponse
     {
         $settings = Setting::all()->keyBy('key')->map(fn($s) => $s->value)->except(self::SERVER_ONLY_KEYS);
-        // The email password is saved here but never sent back — only whether there is one.
-        $settings['mail_password_set'] = filled($settings['mail_password'] ?? null) ? 'true' : 'false';
-        $settings = $settings->except(StoreMailer::WRITE_ONLY);
+        // The email password and WhatsApp token are saved here but never sent back — only whether there is one.
+        foreach (self::WRITE_ONLY as $key) {
+            $settings["{$key}_set"] = filled($settings[$key] ?? null) ? 'true' : 'false';
+        }
+        $settings = $settings->except(self::WRITE_ONLY);
         if (! $request->user()?->can('manage_settings')) {
             $settings = $settings->filter(fn($v, $key) => in_array($key, self::PUBLIC_KEYS, true)
                 || \Illuminate\Support\Str::startsWith($key, self::PUBLIC_PREFIXES));
@@ -65,7 +71,7 @@ class SettingController extends BaseApiController
      */
     public function update(Request $request, ZimraVatRates $zimra): \Illuminate\Http\JsonResponse
     {
-        $changes = $request->except([...self::SERVER_ONLY_KEYS, ...self::SYSTEM_KEYS, 'mail_password_set']);
+        $changes = $request->except([...self::SERVER_ONLY_KEYS, ...self::SYSTEM_KEYS, ...array_map(fn ($k) => "{$k}_set", self::WRITE_ONLY)]);
 
         // Loyalty rules are checked together — the saved ones with these
         // changes over them — since one depends on another (a redemption
@@ -77,8 +83,26 @@ class SettingController extends BaseApiController
                 return $this->error(reset($errors), 422, array_map(fn ($m) => [$m], $errors));
             }
         }
-        if ($errors = StoreMailer::validate($changes)) {
+        if ($errors = StoreMailer::validate($changes) + WhatsAppCloud::validate($changes)) {
             return $this->error(reset($errors), 422, array_map(fn ($m) => [$m], $errors));
+        }
+        // The WhatsApp token and app secret are kept encrypted; an empty box leaves the saved one as it is.
+        foreach (WhatsAppCloud::WRITE_ONLY as $key) {
+            if (array_key_exists($key, $changes)) {
+                if (trim((string) $changes[$key]) === '') {
+                    unset($changes[$key]);
+                } else {
+                    $changes[$key] = WhatsAppCloud::encrypt((string) $changes[$key]);
+                }
+            }
+        }
+        foreach (['whatsapp_phone_number_id', 'whatsapp_business_account_id', 'whatsapp_template_language'] as $key) {
+            if (array_key_exists($key, $changes)) {
+                $changes[$key] = trim((string) $changes[$key]);
+            }
+        }
+        if (array_key_exists('whatsapp_country_code', $changes)) {
+            $changes['whatsapp_country_code'] = preg_replace('/\D+/', '', (string) $changes['whatsapp_country_code']);
         }
 
         if (array_key_exists('tax_enabled', $changes)) {
@@ -102,10 +126,12 @@ class SettingController extends BaseApiController
         foreach ($changes as $key => $value) {
             Setting::set($key, $value);
         }
-        if (array_key_exists('mail_password', $changes)) {
-            $changes['mail_password_set'] = filled($changes['mail_password']) ? 'true' : 'false';
+        foreach (self::WRITE_ONLY as $key) {
+            if (array_key_exists($key, $changes)) {
+                $changes["{$key}_set"] = filled($changes[$key]) ? 'true' : 'false';
+            }
         }
-        return $this->success((object) collect($changes)->except(StoreMailer::WRITE_ONLY)->all(), 'Settings saved');
+        return $this->success((object) collect($changes)->except(self::WRITE_ONLY)->all(), 'Settings saved');
     }
 
     /** POST /settings/test-email — sends a short email with what's saved on Settings > Email. */

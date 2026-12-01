@@ -5,10 +5,12 @@ namespace App\Http\Controllers\Api;
 use App\Models\Customer;
 use App\Models\LoyaltyNotification;
 use App\Models\LoyaltyTransaction;
+use App\Services\Loyalty\LoyaltyCards;
 use App\Services\Loyalty\LoyaltyEmailContent;
 use App\Services\Loyalty\LoyaltyService;
 use App\Services\Loyalty\LoyaltySettings;
 use App\Services\Loyalty\PointsCalculator;
+use App\Support\WhatsApp\WhatsAppCloud;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
@@ -25,23 +27,47 @@ class LoyaltyController extends BaseApiController
 
     // ── The till ─────────────────────────────────────────────────────────
 
-    /** GET /loyalty/customers/{customer}/checkout?total=&branch_id= */
+    /** GET /loyalty/customers/{customer}/checkout?total=&branch_id=&card= */
     public function checkout(Request $request, Customer $customer): JsonResponse
     {
         $this->mustServeCustomers($request);
         $this->mustReach($request, $customer);
-        $data = $request->validate(['total' => 'required|numeric|min:0', 'branch_id' => 'nullable|integer']);
+        $data = $request->validate(['total' => 'required|numeric|min:0', 'branch_id' => 'nullable|integer', 'card' => 'nullable|string|max:60']);
         $branchId = isset($data['branch_id']) ? (int) $data['branch_id'] : ($request->user()->branch_id ?? $customer->branch_id);
 
-        return $this->success($this->loyalty->quote($customer, (float) $data['total'], $branchId, $request->user()) + [
+        return $this->success($this->loyalty->quote($customer, (float) $data['total'], $branchId, $request->user(), $data['card'] ?? null) + [
             'customer' => $customer->only('id', 'name', 'phone', 'email'),
         ]);
     }
 
+    /** GET /loyalty/cards/{number} — the member holding a card, as the till scans it. */
+    public function card(Request $request, string $number): JsonResponse
+    {
+        $this->mustServeCustomers($request);
+        $customer = LoyaltyCards::holder($number);
+        if (! $customer) {
+            return $this->error('No customer has loyalty card ' . LoyaltyCards::normalize($number) . '.', 404);
+        }
+        $this->mustReach($request, $customer);
+
+        return $this->success($customer->only('id', 'name', 'phone', 'email', 'loyalty_points', 'loyalty_enrolled_at', 'loyalty_card_number'));
+    }
+
+    /** GET /loyalty/cards/new — a card number no one holds, for a card the store will print. */
+    public function newCard(Request $request): JsonResponse
+    {
+        $this->mustServeCustomers($request);
+
+        return $this->success(['number' => LoyaltyCards::issue()]);
+    }
+
     /**
-     * POST /loyalty/customers — a new customer, joined to the programme. A
-     * customer in the branch with the same phone number or email is never
-     * made twice: the answer is 409 with that customer, to use instead.
+     * POST /loyalty/customers — a new customer, joined to the programme, with
+     * the phone number their messages go to (WhatsApp), their date of birth
+     * (birthday wishes) and their loyalty card — scanned, or a new number
+     * issued (issue_card). A customer in the branch with the same phone
+     * number or email is never made twice: the answer is 409 with that
+     * customer, to use instead.
      */
     public function register(Request $request): JsonResponse
     {
@@ -49,11 +75,14 @@ class LoyaltyController extends BaseApiController
         $user = $request->user();
         $branchId = ($user->hasRole('admin') && $request->filled('branch_id')) ? (int) $request->branch_id : $user->branch_id;
         $data = $request->validate([
-            'name'          => 'required|string|max:255',
-            'phone'         => 'nullable|string|max:20|required_without:email',
-            'email'         => 'nullable|email|max:255|required_without:phone',
-            'date_of_birth' => 'nullable|date|before:today',
-            'loyalty_emails' => 'boolean',
+            'name'                => 'required|string|max:255',
+            'phone'               => 'nullable|string|max:20|required_without:email',
+            'email'               => 'nullable|email|max:255|required_without:phone',
+            'date_of_birth'       => 'nullable|date|before:today|after:1900-01-01',
+            'loyalty_emails'      => 'boolean',
+            'loyalty_whatsapp'    => 'boolean',
+            'loyalty_card_number' => 'nullable|string|max:60',
+            'issue_card'          => 'boolean',
         ]);
 
         if ($existing = $this->findExisting($branchId, $data['phone'] ?? null, $data['email'] ?? null)) {
@@ -63,11 +92,19 @@ class LoyaltyController extends BaseApiController
                 'data'    => $existing->only('id', 'name', 'phone', 'email', 'loyalty_points', 'loyalty_enrolled_at'),
             ], 409);
         }
+        if ($problem = $this->memberDetailsProblem($data['phone'] ?? null, $data['date_of_birth'] ?? null)) {
+            return $this->error(reset($problem), 422, array_map(fn ($m) => [$m], $problem));
+        }
+        [$card, $cardProblem] = $this->cardFrom($data);
+        if ($cardProblem) {
+            return $this->error($cardProblem, 422, ['loyalty_card_number' => [$cardProblem]]);
+        }
 
-        $customer = DB::transaction(function () use ($data, $branchId, $user) {
+        $customer = DB::transaction(function () use ($data, $branchId, $user, $card) {
             $customer = Customer::create([
                 'name' => $data['name'], 'phone' => $data['phone'] ?? null, 'email' => $data['email'] ?? null,
                 'date_of_birth' => $data['date_of_birth'] ?? null, 'loyalty_emails' => $data['loyalty_emails'] ?? true,
+                'loyalty_whatsapp' => $data['loyalty_whatsapp'] ?? true, 'loyalty_card_number' => $card,
                 'branch_id' => $branchId, 'is_active' => true,
             ]);
             $this->loyalty->enrol($customer, $user, $branchId);
@@ -78,7 +115,11 @@ class LoyaltyController extends BaseApiController
         return $this->success($customer, "{$customer->name} has joined " . $this->loyalty->settings()->programmeName(), 201);
     }
 
-    /** POST /loyalty/customers/{customer}/enrol */
+    /**
+     * POST /loyalty/customers/{customer}/enrol — an existing customer joins.
+     * Whatever of the member's details is sent (phone, date of birth, card…)
+     * is saved first; a phone number and date of birth are needed to join.
+     */
     public function enrol(Request $request, Customer $customer): JsonResponse
     {
         $this->mustServeCustomers($request);
@@ -86,10 +127,90 @@ class LoyaltyController extends BaseApiController
         if (! $this->loyalty->settings()->enabled()) {
             return $this->error('The loyalty programme is switched off (Settings > Loyalty).', 422);
         }
-        $was = $customer->isLoyaltyMember();
-        $customer = $this->loyalty->enrol($customer, $request->user(), $request->user()->branch_id ?? $customer->branch_id);
+        if ($customer->isLoyaltyMember()) {
+            return $this->success($customer, "{$customer->name} is already a member");
+        }
 
-        return $this->success($customer, $was ? "{$customer->name} is already a member" : "{$customer->name} has joined " . $this->loyalty->settings()->programmeName());
+        $data = $request->validate([
+            'phone'               => 'nullable|string|max:20',
+            'email'               => 'nullable|email|max:255',
+            'date_of_birth'       => 'nullable|date|before:today|after:1900-01-01',
+            'loyalty_emails'      => 'boolean',
+            'loyalty_whatsapp'    => 'boolean',
+            'loyalty_card_number' => 'nullable|string|max:60',
+            'issue_card'          => 'boolean',
+        ]);
+        $details = array_filter(
+            array_intersect_key($data, array_flip(['phone', 'email', 'date_of_birth', 'loyalty_emails', 'loyalty_whatsapp'])),
+            fn ($v) => $v !== null && $v !== '',
+        );
+        $phone = $details['phone'] ?? $customer->phone;
+        $dob = $details['date_of_birth'] ?? $customer->date_of_birth?->toDateString();
+        if ($problem = $this->memberDetailsProblem($phone, $dob, $customer->name)) {
+            return $this->error(reset($problem), 422, array_map(fn ($m) => [$m], $problem));
+        }
+        [$card, $cardProblem] = $this->cardFrom($data, $customer->id);
+        if ($cardProblem) {
+            return $this->error($cardProblem, 422, ['loyalty_card_number' => [$cardProblem]]);
+        }
+        if ($card !== null) {
+            $details['loyalty_card_number'] = $card;
+        }
+
+        $customer = DB::transaction(function () use ($customer, $details, $request) {
+            if ($details) {
+                $customer->update($details);
+            }
+
+            return $this->loyalty->enrol($customer, $request->user(), $request->user()->branch_id ?? $customer->branch_id);
+        });
+
+        return $this->success($customer->fresh(), "{$customer->name} has joined " . $this->loyalty->settings()->programmeName());
+    }
+
+    /**
+     * What's missing or wrong in a new member's details, keyed by field —
+     * their messages go to the phone (WhatsApp) and birthday wishes need the
+     * date of birth.
+     *
+     * @return array<string, string>
+     */
+    private function memberDetailsProblem(?string $phone, ?string $dob, ?string $name = null): array
+    {
+        $whose = $name ? "{$name}'s" : "the customer's";
+        $errors = [];
+        if (trim((string) $phone) === '') {
+            $errors['phone'] = "Enter {$whose} phone number — loyalty messages go to it on WhatsApp.";
+        } elseif (WhatsAppCloud::normalizePhone($phone) === null) {
+            $errors['phone'] = "That phone number isn't complete — enter it with all its digits, like 077 123 4567.";
+        }
+        if (trim((string) $dob) === '') {
+            $errors['date_of_birth'] = "Enter {$whose} date of birth — for their birthday wishes.";
+        }
+
+        return $errors;
+    }
+
+    /**
+     * The card a new member gets: the number scanned or typed, or a new one
+     * when issue_card is asked for. [number or null, what's wrong or null]
+     *
+     * @return array{0: ?string, 1: ?string}
+     */
+    private function cardFrom(array $data, ?int $customerId = null): array
+    {
+        $card = LoyaltyCards::normalize($data['loyalty_card_number'] ?? null);
+        if ($card === null) {
+            return [! empty($data['issue_card']) ? LoyaltyCards::issue() : null, null];
+        }
+        if ($problem = LoyaltyCards::problem($card)) {
+            return [null, $problem];
+        }
+        if ($holder = LoyaltyCards::holder($card, $customerId)) {
+            return [null, "Loyalty card {$card} already belongs to {$holder->name}."];
+        }
+
+        return [$card, null];
     }
 
     // ── A customer's points ──────────────────────────────────────────────
@@ -110,7 +231,7 @@ class LoyaltyController extends BaseApiController
         return response()->json([
             'success' => true,
             'data' => [
-                'customer' => $customer->only('id', 'name', 'phone', 'email', 'date_of_birth', 'loyalty_emails', 'loyalty_enrolled_at', 'branch_id'),
+                'customer' => $customer->only('id', 'name', 'phone', 'email', 'date_of_birth', 'loyalty_emails', 'loyalty_whatsapp', 'loyalty_card_number', 'loyalty_enrolled_at', 'branch_id'),
                 'member' => $customer->isLoyaltyMember(),
                 'totals' => $this->loyalty->totals($customer),
                 'balance_value' => $this->loyalty->settings()->redemptionEnabled() ? $this->loyalty->calculator()->value((int) $customer->loyalty_points) : null,
@@ -118,7 +239,7 @@ class LoyaltyController extends BaseApiController
                 'expiring' => LoyaltyTransaction::where('customer_id', $customer->id)->where('remaining_points', '>', 0)
                     ->whereNotNull('expires_at')->orderBy('expires_at')->limit(5)->get(['remaining_points', 'expires_at']),
                 'notifications' => LoyaltyNotification::where('customer_id', $customer->id)->latest('id')->limit(20)
-                    ->get(['id', 'event', 'status', 'reason', 'email', 'sent_at', 'created_at']),
+                    ->get(['id', 'event', 'channel', 'status', 'reason', 'email', 'phone', 'sent_at', 'delivered_at', 'read_at', 'created_at']),
                 'ledger' => $ledger,
             ],
         ]);
@@ -276,7 +397,7 @@ class LoyaltyController extends BaseApiController
         return $this->paginated($query->paginate(min(5000, (int) ($request->per_page ?? 25))));
     }
 
-    /** GET /loyalty/notifications — the emails, with what became of each. */
+    /** GET /loyalty/notifications?status=&channel= — the messages (WhatsApp and email), with what became of each. */
     public function notifications(Request $request): JsonResponse
     {
         $this->mustAny($request, ['view_loyalty']);
@@ -286,6 +407,7 @@ class LoyaltyController extends BaseApiController
             ->when($branchId, fn ($q) => $q->whereHas('customer', fn ($c) => $c->where('branch_id', $branchId)))
             ->whereBetween('created_at', [$from, $to])
             ->when($request->status, fn ($q) => $q->where('status', $request->status))
+            ->when($request->channel, fn ($q) => $q->where('channel', $request->channel))
             ->orderByDesc('id')
             ->paginate(min(200, (int) ($request->per_page ?? 25))));
     }
@@ -295,11 +417,13 @@ class LoyaltyController extends BaseApiController
     {
         $this->mustAny($request, ['view_loyalty']);
         if ($notification->status !== LoyaltyNotification::STATUS_FAILED) {
-            return $this->error('Only an email that failed can be sent again.', 422);
+            return $this->error('Only a message that failed can be sent again.', 422);
         }
         $sent = $this->loyalty->notifier()->send($notification->load('customer'));
 
-        return $sent ? $this->success($notification->fresh(), 'Email sent') : $this->error('It failed again: ' . $notification->fresh()->reason, 422);
+        return $sent
+            ? $this->success($notification->fresh(), $notification->channel === LoyaltyNotification::CHANNEL_WHATSAPP ? 'WhatsApp message sent' : 'Email sent')
+            : $this->error('It failed again: ' . $notification->fresh()->reason, 422);
     }
 
     // ── Helpers ──────────────────────────────────────────────────────────

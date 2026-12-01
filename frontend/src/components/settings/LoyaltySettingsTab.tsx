@@ -1,33 +1,36 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { Award, Calculator, Coins, Gift, Mail, MapPin, Milestone, Search, Sparkles, X } from 'lucide-react';
+import { Award, Calculator, Coins, Gift, MapPin, MessageCircle, Milestone, Search, Sparkles, X } from 'lucide-react';
 import { branchesApi, brandsApi, categoriesApi, loyaltyApi, productsApi } from '../../api';
 import { useCurrencyStore } from '../../stores/currencyStore';
-import { Field, Section, ToggleRow } from './SettingsUI';
+import { Field, Section, Toggle, ToggleRow } from './SettingsUI';
 import { field, isOn } from './settingsValues';
 
 /** What each loyalty setting is when it's never been saved — the same as LoyaltySettings::DEFAULTS on the server. */
 const DEFAULTS: Record<string, string> = {
-  loyalty_enabled: 'false', loyalty_programme_name: 'Rewards', loyalty_auto_enrol: 'true',
+  loyalty_enabled: 'false', loyalty_programme_name: 'Rewards', loyalty_auto_enrol: 'false',
   loyalty_earn_method: 'spend', loyalty_spend_threshold: '10', loyalty_spend_points: '1',
   loyalty_percentage_rate: '10', loyalty_points_per_currency: '1', loyalty_rounding: 'down',
   loyalty_min_purchase: '0', loyalty_exclude_tax: 'false', loyalty_earn_on_points_paid: 'false',
   loyalty_eligible_branches: '', loyalty_eligible_categories: '', loyalty_eligible_brands: '', loyalty_eligible_products: '',
   loyalty_redemption_enabled: 'false', loyalty_point_value: '0.01', loyalty_min_redeem_points: '0',
-  loyalty_max_redeem_points: '0', loyalty_max_redeem_percent: '100',
+  loyalty_max_redeem_points: '0', loyalty_max_redeem_percent: '100', loyalty_card_required: 'false',
   loyalty_expiry_months: '0', loyalty_expiry_warning_days: '14', loyalty_welcome_points: '0', loyalty_birthday_points: '0',
   loyalty_milestones: '100,250,500,1000',
   loyalty_email_earned: 'false', loyalty_email_milestone: 'false', loyalty_email_redeemed: 'false',
   loyalty_email_expiry: 'false', loyalty_email_welcome: 'false', loyalty_email_birthday: 'false',
+  loyalty_whatsapp_earned: 'false', loyalty_whatsapp_milestone: 'false', loyalty_whatsapp_redeemed: 'false',
+  loyalty_whatsapp_expiry: 'false', loyalty_whatsapp_welcome: 'false', loyalty_whatsapp_birthday: 'false',
 };
 
-const EMAIL_EVENTS: Array<{ key: string; label: string; description: string }> = [
-  { key: 'loyalty_email_earned', label: 'Points earned', description: 'After each purchase that earns points: the receipt, what was spent, the points, and the balance before and after.' },
-  { key: 'loyalty_email_milestone', label: 'Milestone reached', description: 'When the balance reaches a milestone below — tells them their rewards are ready. No points are taken.' },
-  { key: 'loyalty_email_redeemed', label: 'Points redeemed', description: 'When points pay for a purchase that earns none (otherwise the points-earned email mentions them).' },
-  { key: 'loyalty_email_expiry', label: 'Points about to expire', description: 'Once, ahead of points expiring (see the warning days above).' },
-  { key: 'loyalty_email_welcome', label: 'Welcome', description: 'When a customer joins, with their welcome bonus if there is one.' },
-  { key: 'loyalty_email_birthday', label: 'Birthday', description: 'With the birthday bonus, on the customer\'s birthday.' },
+/** The messages a member can get; each goes by WhatsApp (loyalty_whatsapp_<key>) and/or email (loyalty_email_<key>). */
+const MESSAGE_EVENTS: Array<{ key: string; label: string; description: string }> = [
+  { key: 'birthday', label: 'Birthday wishes', description: 'On the member\'s birthday, with the birthday bonus if there is one (sent in the morning).' },
+  { key: 'welcome', label: 'Welcome', description: 'When a customer joins, with their welcome bonus if there is one.' },
+  { key: 'earned', label: 'Points earned', description: 'After each purchase that earns points: the receipt, the points, and the new balance.' },
+  { key: 'redeemed', label: 'Points redeemed', description: 'When points pay for a purchase — by the ways the points-earned message doesn\'t go.' },
+  { key: 'milestone', label: 'Milestone reached', description: 'When the balance reaches a milestone below — tells them their rewards are ready. No points are taken.' },
+  { key: 'expiry', label: 'Points about to expire', description: 'Once, ahead of points expiring (see the warning days above).' },
 ];
 
 const ids = (v: string | undefined) => (v ?? '').split(',').map((x) => parseInt(x, 10)).filter((n) => n > 0);
@@ -41,10 +44,11 @@ function useDebounced<T>(value: T, ms: number): T {
   return v;
 }
 
-export default function LoyaltySettingsTab({ values, edit, onOpenEmail }: {
+export default function LoyaltySettingsTab({ values, edit, onOpenEmail, onOpenWhatsApp }: {
   values: Record<string, string>;
   edit: (changes: Record<string, string | boolean>) => void;
   onOpenEmail: () => void;
+  onOpenWhatsApp: () => void;
 }) {
   const { format, activeCurrency } = useCurrencyStore();
   const get = (k: string) => (values[k] != null && values[k] !== '' ? values[k] : DEFAULTS[k] ?? '');
@@ -78,10 +82,16 @@ export default function LoyaltySettingsTab({ values, edit, onOpenEmail }: {
       <Section icon={Award} title="Loyalty Programme" bodyClassName="px-6 py-2">
         <ToggleRow
           label="Enable loyalty"
-          description="Customers earn points when they buy, and (if redeeming is on) pay with them at the till. Off: nothing is earned or redeemed, and points already held stay as they are."
+          description="Off: the till and Customers page show no loyalty, nothing is earned or redeemed, and no loyalty messages go — points already held stay as they are. Switch it on, set it up below, and Save Changes."
           checked={enabled}
           onChange={(v) => edit({ loyalty_enabled: v })}
         />
+        {!enabled && (
+          <p className="mb-4 text-xs text-gray-600 bg-gray-50 border border-gray-200 rounded px-3 py-2">
+            Loyalty is off. Switch on <b>Enable loyalty</b> to set up how points are earned and used, cards, and the messages members get.
+          </p>
+        )}
+        {enabled && <>
         <div className="py-4 grid grid-cols-1 sm:grid-cols-2 gap-4">
           <Field label="Programme name" help="Shown at the till, on receipts and in emails — like “Moyo Rewards”." error={errors.loyalty_programme_name}>
             <input value={raw('loyalty_programme_name')} onChange={set('loyalty_programme_name')} placeholder="Rewards" maxLength={60} className={field} />
@@ -89,11 +99,14 @@ export default function LoyaltySettingsTab({ values, edit, onOpenEmail }: {
         </div>
         <ToggleRow
           label="Join on first purchase"
-          description="A customer picked at the till joins the programme with their first purchase. Off: only customers enrolled at the till or on the Customers page earn points."
+          description="Off (recommended): a customer joins only when signed up at the till or on the Customers page — with their phone number, date of birth and loyalty card. On: any customer picked at the till joins with their first purchase, even without those."
           checked={isOn(get('loyalty_auto_enrol'))}
           onChange={(v) => edit({ loyalty_auto_enrol: v })}
         />
+        </>}
       </Section>
+
+      {enabled && <>
 
       <Section icon={Coins} title="Earning Points" bodyClassName="p-6 space-y-5">
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -181,25 +194,31 @@ export default function LoyaltySettingsTab({ values, edit, onOpenEmail }: {
             <input type="number" min="1" max="100" step="any" inputMode="decimal" value={raw('loyalty_max_redeem_percent')} onChange={set('loyalty_max_redeem_percent')} placeholder="100" className={field} />
           </Field>
         </div>
+        <ToggleRow
+          label="Points need the loyalty card"
+          description="The cashier scans the member's card before their points can pay — so no one can spend points just by knowing a name or phone number. Members without a card can't redeem until they get one (Customers page)."
+          checked={isOn(get('loyalty_card_required'))}
+          onChange={(v) => edit({ loyalty_card_required: v })}
+        />
       </Section>
 
       <Section icon={Sparkles} title="Bonuses and Expiry" bodyClassName="p-6 grid grid-cols-1 sm:grid-cols-2 gap-4">
         <Field label="Welcome bonus (points)" help="Given once, when a customer joins. 0 = none." error={errors.loyalty_welcome_points}>
           <input type="number" min="0" step="1" inputMode="numeric" value={raw('loyalty_welcome_points')} onChange={set('loyalty_welcome_points')} placeholder="0" className={field} />
         </Field>
-        <Field label="Birthday bonus (points)" help="Given each year on the customer's birthday (set on the Customers page). 0 = none." error={errors.loyalty_birthday_points}>
+        <Field label="Birthday bonus (points)" help="Given each year on the member's birthday. 0 = none — the birthday wishes below still go." error={errors.loyalty_birthday_points}>
           <input type="number" min="0" step="1" inputMode="numeric" value={raw('loyalty_birthday_points')} onChange={set('loyalty_birthday_points')} placeholder="0" className={field} />
         </Field>
         <Field label="Points expire after (months)" help="Counted from when they're earned; 0 = never. A change applies to points earned from then on." error={errors.loyalty_expiry_months}>
           <input type="number" min="0" max="120" step="1" inputMode="numeric" value={raw('loyalty_expiry_months')} onChange={set('loyalty_expiry_months')} placeholder="0" className={field} />
         </Field>
-        <Field label="Warn before expiry (days)" help="The expiry email goes this many days ahead." error={errors.loyalty_expiry_warning_days}>
+        <Field label="Warn before expiry (days)" help="The expiry message goes this many days ahead." error={errors.loyalty_expiry_warning_days}>
           <input type="number" min="0" max="365" step="1" inputMode="numeric" value={raw('loyalty_expiry_warning_days')} onChange={set('loyalty_expiry_warning_days')} placeholder="14" className={field} />
         </Field>
       </Section>
 
       <Section icon={Milestone} title="Redemption Milestones" bodyClassName="p-6 space-y-3">
-        <Field label="Milestones (points)" help="When a balance reaches one, the customer is told their rewards are ready to use (if that email is on). Nothing is taken from their balance." error={errors.loyalty_milestones}>
+        <Field label="Milestones (points)" help="When a balance reaches one, the customer is told their rewards are ready to use (if that message is on). Nothing is taken from their balance." error={errors.loyalty_milestones}>
           <input value={raw('loyalty_milestones')} onChange={set('loyalty_milestones')} placeholder="100, 250, 500, 1000" className={field} />
         </Field>
         {redemption && parseFloat(get('loyalty_point_value')) > 0 && (
@@ -213,17 +232,35 @@ export default function LoyaltySettingsTab({ values, edit, onOpenEmail }: {
         )}
       </Section>
 
-      <Section icon={Mail} title="Emails to Customers" bodyClassName="px-6 py-2">
+      <Section icon={MessageCircle} title="Messages to Customers" bodyClassName="px-6 py-2">
+        {!(values.whatsapp_phone_number_id && values.whatsapp_access_token_set === 'true') && (
+          <p className="mt-3 text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded px-3 py-2">
+            WhatsApp isn't connected yet, so WhatsApp messages are recorded as skipped and none is sent.{' '}
+            <button type="button" onClick={onOpenWhatsApp} className="font-semibold underline">Connect WhatsApp</button>
+          </p>
+        )}
         {!values.mail_host && (
-          <p className="my-3 text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded px-3 py-2">
-            Email isn't set up yet, so these are recorded as skipped and none is sent.{' '}
+          <p className="mt-3 text-xs text-gray-600 bg-gray-50 border border-gray-200 rounded px-3 py-2">
+            Email isn't set up, so emails are recorded as skipped.{' '}
             <button type="button" onClick={onOpenEmail} className="font-semibold underline">Set up email</button>
           </p>
         )}
-        {EMAIL_EVENTS.map((e) => (
-          <ToggleRow key={e.key} label={e.label} description={e.description} checked={isOn(get(e.key))} onChange={(v) => edit({ [e.key]: v })} />
+        <div className="flex justify-end gap-6 pt-3 pr-1 text-[11px] font-semibold text-gray-400 uppercase tracking-wide">
+          <span className="w-14 text-center">WhatsApp</span><span className="w-11 text-center">Email</span>
+        </div>
+        {MESSAGE_EVENTS.map((e) => (
+          <div key={e.key} className="flex items-center justify-between gap-4 py-4 border-b border-gray-50 last:border-0">
+            <div>
+              <p className="text-sm font-semibold text-gray-900">{e.label}</p>
+              <p className="text-xs text-gray-400 mt-0.5">{e.description}</p>
+            </div>
+            <div className="flex items-center gap-6 pr-1">
+              <span className="w-14 flex justify-center"><Toggle checked={isOn(get(`loyalty_whatsapp_${e.key}`))} onChange={(v) => edit({ [`loyalty_whatsapp_${e.key}`]: v })} /></span>
+              <span className="w-11 flex justify-center"><Toggle checked={isOn(get(`loyalty_email_${e.key}`))} onChange={(v) => edit({ [`loyalty_email_${e.key}`]: v })} /></span>
+            </div>
+          </div>
         ))}
-        <p className="py-3 text-xs text-gray-400">A customer with no email address, or who opted out on the Customers page, gets none — the sale goes through as usual. The same email is never sent twice.</p>
+        <p className="py-3 text-xs text-gray-400">WhatsApp goes to the member's phone number, email to their email address. Someone without one, or who opted out (Customers page, or by replying STOP on WhatsApp), doesn't get it that way — the sale goes through as usual. The same message is never sent twice.</p>
       </Section>
 
       <Section icon={Calculator} title="Preview" bodyClassName="p-6 space-y-3">
@@ -255,6 +292,7 @@ export default function LoyaltySettingsTab({ values, edit, onOpenEmail }: {
         )}
         <p className="text-xs text-gray-400">Worked out by the server exactly as a sale is (before any tax, discount or product rules). Changes here take effect once you Save Changes.</p>
       </Section>
+      </>}
     </div>
   );
 }

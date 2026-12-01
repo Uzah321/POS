@@ -12,6 +12,7 @@ use Illuminate\Support\Collection;
  *
  * Each currency is reconciled on its own, in its own money:
  *   expected = cash taken in it − cash refunded in it − exchanged out of it + exchanged into it
+ *              − expenses paid out of the drawer in it
  * and only then added up in the base currency (USD), every currency at the
  * same rate, so a rate change during the day doesn't show up as cash missing.
  * Sales totals are untouched: exchanges only move cash between currencies.
@@ -29,13 +30,14 @@ class CashByCurrency
      * @param Collection $refunds      rows with id, amount, sale_id
      * @param Collection $refundPoints refund id => the part given back as loyalty points (base), from TillTakings::refunds()
      * @param Collection $exchanges    CurrencyExchange records that count (not voided)
+     * @param Collection|null $paidOut Expense records paid from this drawer (paid_from 'till')
      * @return array{lines: array<string, array>, unrecorded: int}
      */
-    public static function expected(iterable $sales, Collection $refunds, Collection $refundPoints, Collection $exchanges): array
+    public static function expected(iterable $sales, Collection $refunds, Collection $refundPoints, Collection $exchanges, ?Collection $paidOut = null): array
     {
         $lines = [];
         $line = function (string $code) use (&$lines) {
-            $lines[$code] ??= ['code' => $code, 'cash_in' => 0.0, 'refunds_out' => 0.0, 'exchanged_out' => 0.0, 'exchanged_in' => 0.0, 'payment_rate' => null];
+            $lines[$code] ??= ['code' => $code, 'cash_in' => 0.0, 'refunds_out' => 0.0, 'exchanged_out' => 0.0, 'exchanged_in' => 0.0, 'paid_out' => 0.0, 'payment_rate' => null];
         };
 
         $unrecorded = 0;
@@ -84,11 +86,18 @@ class CashByCurrency
             $lines[$exchange->to_currency]['exchanged_in'] += (float) $exchange->to_amount;
         }
 
+        // An expense paid from the drawer, in the currency the cash went out in.
+        foreach ($paidOut ?? [] as $expense) {
+            $code = $expense->paid_currency ?: Currency::BASE;
+            $line($code);
+            $lines[$code]['paid_out'] += $expense->paidAmount();
+        }
+
         foreach ($lines as &$l) {
-            foreach (['cash_in', 'refunds_out', 'exchanged_out', 'exchanged_in'] as $k) {
+            foreach (['cash_in', 'refunds_out', 'exchanged_out', 'exchanged_in', 'paid_out'] as $k) {
                 $l[$k] = round($l[$k], 2);
             }
-            $l['expected'] = round($l['cash_in'] - $l['refunds_out'] - $l['exchanged_out'] + $l['exchanged_in'], 2);
+            $l['expected'] = round($l['cash_in'] - $l['refunds_out'] - $l['exchanged_out'] + $l['exchanged_in'] - $l['paid_out'], 2);
         }
         unset($l);
 
@@ -117,7 +126,7 @@ class CashByCurrency
         $lines = [];
         $totals = ['expected' => 0.0, 'counted' => 0.0];
         foreach ($codes as $code) {
-            $e = $expected[$code] ?? ['cash_in' => 0.0, 'refunds_out' => 0.0, 'exchanged_out' => 0.0, 'exchanged_in' => 0.0, 'expected' => 0.0, 'payment_rate' => null];
+            $e = ($expected[$code] ?? []) + ['cash_in' => 0.0, 'refunds_out' => 0.0, 'exchanged_out' => 0.0, 'exchanged_in' => 0.0, 'paid_out' => 0.0, 'expected' => 0.0, 'payment_rate' => null];
             $rate = (float) ($rates[$code] ?? ($code === Currency::BASE ? 1 : ($currencies[$code]->exchange_rate ?? $e['payment_rate'] ?? 1)));
             $rate = $rate > 0 ? $rate : 1.0;
             $count = $counted === null ? null : round((float) ($counted[$code] ?? 0), 2);
@@ -130,6 +139,7 @@ class CashByCurrency
                 'refunds_out'   => $e['refunds_out'],
                 'exchanged_out' => $e['exchanged_out'],
                 'exchanged_in'  => $e['exchanged_in'],
+                'paid_out'      => $e['paid_out'],
                 'expected'      => $e['expected'],
                 'counted'       => $count,
                 'variance'      => $count === null ? null : round($count - $e['expected'], 2),

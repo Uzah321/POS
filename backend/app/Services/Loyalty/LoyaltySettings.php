@@ -29,7 +29,8 @@ final class LoyaltySettings
         'loyalty_min_purchase'           => '0',
         'loyalty_exclude_tax'            => 'false',
         'loyalty_earn_on_points_paid'    => 'false',
-        'loyalty_auto_enrol'             => 'true',
+        // Off: a customer joins only when signed up (phone, date of birth, card) — never just by buying.
+        'loyalty_auto_enrol'             => 'false',
         // Where and on what
         'loyalty_eligible_branches'      => '',            // ids; empty = every branch
         'loyalty_eligible_categories'    => '',            // ids; all three empty = every product
@@ -41,6 +42,7 @@ final class LoyaltySettings
         'loyalty_min_redeem_points'      => '0',
         'loyalty_max_redeem_points'      => '0',           // per sale; 0 = no limit
         'loyalty_max_redeem_percent'     => '100',         // of the sale's total
+        'loyalty_card_required'          => 'false',       // points are redeemed only with the member's card scanned
         // Bonuses and expiry
         'loyalty_expiry_months'          => '0',           // 0 = points never expire
         'loyalty_expiry_warning_days'    => '14',
@@ -54,12 +56,21 @@ final class LoyaltySettings
         'loyalty_email_expiry'           => 'false',
         'loyalty_email_welcome'          => 'false',
         'loyalty_email_birthday'         => 'false',
+        // Which events WhatsApp the customer (Settings > WhatsApp connects the number)
+        'loyalty_whatsapp_earned'        => 'false',
+        'loyalty_whatsapp_milestone'     => 'false',
+        'loyalty_whatsapp_redeemed'      => 'false',
+        'loyalty_whatsapp_expiry'        => 'false',
+        'loyalty_whatsapp_welcome'       => 'false',
+        'loyalty_whatsapp_birthday'      => 'false',
     ];
 
     private const BOOLEANS = [
         'loyalty_enabled', 'loyalty_exclude_tax', 'loyalty_earn_on_points_paid', 'loyalty_auto_enrol',
         'loyalty_redemption_enabled', 'loyalty_email_earned', 'loyalty_email_milestone', 'loyalty_email_redeemed',
-        'loyalty_email_expiry', 'loyalty_email_welcome', 'loyalty_email_birthday',
+        'loyalty_email_expiry', 'loyalty_email_welcome', 'loyalty_email_birthday', 'loyalty_card_required',
+        'loyalty_whatsapp_earned', 'loyalty_whatsapp_milestone', 'loyalty_whatsapp_redeemed',
+        'loyalty_whatsapp_expiry', 'loyalty_whatsapp_welcome', 'loyalty_whatsapp_birthday',
     ];
 
     private const ID_LISTS = [
@@ -131,6 +142,7 @@ final class LoyaltySettings
     public function minRedeemPoints(): int { return (int) $this->number('loyalty_min_redeem_points'); }
     public function maxRedeemPoints(): int { return (int) $this->number('loyalty_max_redeem_points'); }
     public function maxRedeemPercent(): float { return min(100.0, max(0.0, $this->number('loyalty_max_redeem_percent'))); }
+    public function cardRequired(): bool { return $this->bool('loyalty_card_required'); }
 
     public function expiryMonths(): int { return (int) $this->number('loyalty_expiry_months'); }
     public function expiryWarningDays(): int { return (int) $this->number('loyalty_expiry_warning_days'); }
@@ -150,9 +162,21 @@ final class LoyaltySettings
     /** Whether the event (earned, milestone, redeemed, expiry_warning, welcome, birthday) emails the customer. */
     public function emails(string $event): bool
     {
-        $key = 'loyalty_email_' . ($event === 'expiry_warning' ? 'expiry' : $event);
+        return $this->sendsBy($event, 'email');
+    }
+
+    /** Whether the event messages the customer this way (email or whatsapp). */
+    public function sendsBy(string $event, string $channel): bool
+    {
+        $key = "loyalty_{$channel}_" . ($event === 'expiry_warning' ? 'expiry' : $event);
 
         return $this->enabled() && array_key_exists($key, $this->values) && $this->bool($key);
+    }
+
+    /** @return string[] the ways (whatsapp, email) the event messages the customer */
+    public function channels(string $event): array
+    {
+        return array_values(array_filter(['whatsapp', 'email'], fn ($c) => $this->sendsBy($event, $c)));
     }
 
     /** @return int[] */
@@ -219,6 +243,7 @@ final class LoyaltySettings
             'min_redeem_points'   => $this->minRedeemPoints(),
             'max_redeem_points'   => $this->maxRedeemPoints(),
             'max_redeem_percent'  => $this->maxRedeemPercent(),
+            'card_required'       => $this->cardRequired(),
             'expiry_months'       => $this->expiryMonths(),
             'expiry_warning_days' => $this->expiryWarningDays(),
             'welcome_points'      => $this->welcomePoints(),

@@ -8,6 +8,9 @@ use Illuminate\Support\Str;
 
 class CashflowController extends BaseApiController
 {
+    // A paid expense's outflow follows the expense, so it changes there.
+    private const FROM_EXPENSE = 'This is a paid expense — change it, or mark it not paid, on the Expenses page.';
+
     public function index(Request $request)
     {
         $query = CashflowEntry::with('user:id,name', 'branch:id,name')
@@ -76,6 +79,9 @@ class CashflowController extends BaseApiController
 
     public function update(Request $request, CashflowEntry $cashflowEntry)
     {
+        if ($cashflowEntry->expense_id) {
+            return $this->error(self::FROM_EXPENSE, 422);
+        }
         $data = $request->validate([
             'flow_type'      => 'sometimes|in:inflow,outflow',
             'category'       => 'sometimes|string|max:100',
@@ -93,6 +99,9 @@ class CashflowController extends BaseApiController
 
     public function destroy(CashflowEntry $cashflowEntry)
     {
+        if ($cashflowEntry->expense_id) {
+            return $this->error(self::FROM_EXPENSE, 422);
+        }
         $cashflowEntry->delete();
         return $this->success(null, 'Entry deleted');
     }

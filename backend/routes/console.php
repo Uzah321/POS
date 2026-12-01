@@ -11,19 +11,21 @@ Artisan::command('inspire', function () {
 })->purpose('Display an inspiring quote');
 
 // Loyalty, once a day: points past their expiry date expire, members whose
-// points expire soon are told, and today's birthdays get their bonus. Each
-// is safe to run again — nothing is expired, warned about or awarded twice.
+// points expire soon are told, and today's birthdays get their bonus and
+// birthday message. Each is safe to run again — nothing is expired, warned
+// about, awarded or wished twice.
 Artisan::command('loyalty:daily', function (LoyaltyService $loyalty) {
     $this->info('Points expired: ' . $loyalty->expireDue());
     $this->info('Expiry warnings: ' . $loyalty->sendExpiryWarnings());
-    $this->info('Birthday bonuses: ' . $loyalty->awardBirthdays());
-})->purpose('Expire loyalty points, warn before they expire, and award birthday bonuses');
+    $this->info('Birthdays: ' . $loyalty->awardBirthdays());
+})->purpose('Expire loyalty points, warn before they expire, and send birthday bonuses and wishes');
 
-// Loyalty emails are sent as soon as the sale is answered; this catches any
-// that couldn't be (mail server down, a dropped connection) and tries again.
+// Loyalty messages (WhatsApp and email) are sent as soon as the sale is
+// answered; this catches any that couldn't be (mail server or WhatsApp down,
+// a dropped connection) and tries again. The name stays for the cron already set up.
 Artisan::command('loyalty:send-emails', function (LoyaltyService $loyalty) {
-    $this->info('Loyalty emails sent: ' . $loyalty->notifier()->sendWaiting());
-})->purpose('Send loyalty emails that are waiting or failed');
+    $this->info('Loyalty messages sent: ' . $loyalty->notifier()->sendWaiting());
+})->purpose('Send loyalty WhatsApp messages and emails that are waiting or failed');
 
 // A copy of the balance sheet as the month closed, for the whole business and
 // each branch — stock can't be valued again for a past date, so it is kept.

@@ -6,8 +6,8 @@ import 'package:core_pos/printing/receipt.dart';
 import 'package:core_pos/ui/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-Receipt _receipt({String? qrUrl, int? globalNo, String symbol = r'$', String code = 'USD', double rate = 1}) => Receipt(
-      storeName: 'Msilisi Stationers',
+Receipt _receipt({String? qrUrl, int? globalNo, String symbol = r'$', String code = 'USD', double rate = 1, String storeName = 'Msilisi Stationers'}) => Receipt(
+      storeName: storeName,
       address: '12 Main Street, Bulawayo',
       reference: 'SALE-ABC123',
       cashier: 'Jane',
@@ -67,7 +67,7 @@ void main() {
     expect(bytes.sublist(0, 2), [0x1b, 0x40], reason: 'starts by resetting the printer');
     expect(bytes.sublist(bytes.length - 4), [0x1d, 0x56, 0x42, 0x00], reason: 'ends with the paper cut');
     final text = escPosToText(bytes);
-    expect(text, contains('Msilisi Stationers'.substring(0, 15)));
+    expect(text, contains('Msilisi\nStationers\n'), reason: 'the name in big letters, a word to a line');
     expect(text, contains('Order Num : 42'));
     expect(text, contains('Tax Inv No : SALE-ABC123'));
     expect(text, contains('10/11/2026'));
@@ -78,6 +78,21 @@ void main() {
     for (final line in text.split('\n')) {
       expect(line.length, lessThanOrEqualTo(32), reason: 'every line fits a 58 mm roll: "$line"');
     }
+  });
+
+  test("a long shop name prints whole, not cut short", () {
+    // 'Abroad Enterprises Pvt Ltd' once printed as 'Abroad Enterpri.'.
+    final bytes = buildEscPos(_receipt(storeName: 'Abroad Enterprises Pvt Ltd'));
+    final text = escPosToText(bytes);
+    expect(text, contains('Abroad Enterprises Pvt Ltd\n'), reason: 'too long for big letters on two lines: tall letters, one full line');
+    expect(text, isNot(contains('Enterpri.')));
+    final tall = [0x1d, 0x21, 0x01, ...'Abroad'.codeUnits];
+    final at = List.generate(bytes.length - tall.length + 1, (i) => i)
+        .where((i) => List.generate(tall.length, (j) => bytes[i + j] == tall[j]).every((same) => same));
+    expect(at, isNotEmpty, reason: 'the name follows the double-height-only command');
+
+    // On an 80 mm roll it fits big, on two lines.
+    expect(escPosToText(buildEscPos(_receipt(storeName: 'Abroad Enterprises Pvt Ltd'), width: 48)), contains('Abroad Enterprises Pvt\nLtd\n'));
   });
 
   test('every amount on a receipt carries its currency symbol', () {

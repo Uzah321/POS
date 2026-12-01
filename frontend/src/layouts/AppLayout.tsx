@@ -26,6 +26,7 @@ import { TopbarSlotContext } from './TopbarSlot';
 import { effectiveShop } from '../lib/shops';
 import toast from 'react-hot-toast';
 import BrandLogo from '../components/BrandLogo';
+import { loyaltyEnabled } from '../lib/loyalty';
 
 type NavItem = { to: string; label: string; icon: React.ElementType; perm: string; external?: boolean };
 type NavGroup = { id: string; label: string; icon: React.ElementType; items: NavItem[] };
@@ -112,7 +113,8 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
         { to: '/laybys',     label: 'Layby',         icon: BookOpen,  perm: 'create_sales' },
         { to: '/quotations', label: 'Quotations',    icon: FileText,  perm: 'create_sales' },
         { to: '/customers',  label: 'Customers',     icon: Users,     perm: 'view_customers' },
-        { to: '/loyalty',    label: 'Loyalty',       icon: Award,     perm: 'view_loyalty' },
+        // Only once the programme is switched on in Settings > Loyalty.
+        ...(loyaltyEnabled(settings) ? [{ to: '/loyalty', label: 'Loyalty', icon: Award, perm: 'view_loyalty' }] : []),
       ],
     },
     {

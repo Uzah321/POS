@@ -76,7 +76,7 @@ export default function KitchenPrinterSettings({ usbReconnected }: { usbReconnec
   const handleConnectBluetooth = async () => {
     try {
       const info = await connectBluetoothPrinter('kitchen');
-      hw.update({ kitchenPrinterMode: 'webbluetooth', kitchenPrinterName: info.name });
+      hw.update({ kitchenPrinterMode: 'webbluetooth', kitchenPrinterName: info.name, kitchenPrinterBluetoothId: info.id });
       setBleConnected(true);
       toast.success(`Kitchen printer connected: ${info.name}`);
     } catch (e: any) {
@@ -87,7 +87,7 @@ export default function KitchenPrinterSettings({ usbReconnected }: { usbReconnec
   const handleDisconnect = async (mode: 'webusb' | 'webbluetooth') => {
     if (mode === 'webusb') { await disconnectUsbPrinter('kitchen'); setUsbConnected(false); }
     else { await disconnectBluetoothPrinter('kitchen'); setBleConnected(false); }
-    hw.update({ kitchenPrinterMode: 'browser', kitchenPrinterName: '' });
+    hw.update({ kitchenPrinterMode: 'browser', kitchenPrinterName: '', kitchenPrinterBluetoothId: null });
     toast.success('Kitchen printer disconnected');
   };
 

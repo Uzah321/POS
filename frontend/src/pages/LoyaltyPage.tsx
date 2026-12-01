@@ -9,7 +9,7 @@ import BranchFilter from '../components/BranchFilter';
 import Pagination from '../components/ui/Pagination';
 import { useCurrencyStore } from '../stores/currencyStore';
 import { exportToExcelMultiSheet } from '../utils/excel';
-import { LOYALTY_EVENT_LABEL, LOYALTY_SOURCE_LABEL } from '../lib/loyalty';
+import { LOYALTY_CHANNEL_LABEL, LOYALTY_EVENT_LABEL, LOYALTY_SOURCE_LABEL } from '../lib/loyalty';
 
 // Categorical slots 1 and 2 (validated: CVD ΔE 26.6, normal 35.2). Orange is
 // under 3:1 on white, so the chart keeps its legend, tooltip and the table below.
@@ -54,7 +54,7 @@ export default function LoyaltyPage() {
 
   const retry = useMutation({
     mutationFn: (id: number) => loyaltyApi.retryNotification(id),
-    onSuccess: () => { toast.success('Email sent'); qc.invalidateQueries({ queryKey: ['loyalty-failed-emails'] }); qc.invalidateQueries({ queryKey: ['loyalty-dashboard'] }); },
+    onSuccess: (r) => { toast.success(r.data?.message ?? 'Sent'); qc.invalidateQueries({ queryKey: ['loyalty-failed-emails'] }); qc.invalidateQueries({ queryKey: ['loyalty-dashboard'] }); },
     onError: (e: any) => toast.error(e?.response?.data?.message ?? 'It failed again'),
   });
 
@@ -184,7 +184,7 @@ export default function LoyaltyPage() {
 
           <div className="bg-white rounded-md p-5 shadow-sm border border-gray-100">
             <div className="flex flex-wrap items-center justify-between gap-3 mb-3">
-              <h3 className="font-semibold text-gray-800 flex items-center gap-2"><Mail size={16} className="text-blue-500" /> Emails this period</h3>
+              <h3 className="font-semibold text-gray-800 flex items-center gap-2"><Mail size={16} className="text-blue-500" /> Messages this period (WhatsApp and email)</h3>
               <div className="flex flex-wrap gap-2">
                 {['sent', 'pending', 'skipped', 'failed'].map((st) => (
                   <span key={st} className={`text-xs font-semibold px-2.5 py-1 rounded-full capitalize ${STATUS_STYLE[st]}`}>{st}: {n(data.emails?.[st])}</span>
@@ -196,13 +196,13 @@ export default function LoyaltyPage() {
                 {failed.data.map((f: any) => (
                   <div key={f.id} className="flex flex-wrap items-center gap-2 text-sm">
                     <span className="text-gray-800">{f.customer?.name}</span>
-                    <span className="text-xs text-gray-400">{LOYALTY_EVENT_LABEL[f.event] ?? f.event} · {f.email}</span>
+                    <span className="text-xs text-gray-400">{LOYALTY_CHANNEL_LABEL[f.channel] ?? 'Email'} · {LOYALTY_EVENT_LABEL[f.event] ?? f.event} · {f.channel === 'whatsapp' ? (f.phone ? `+${f.phone}` : '') : f.email}</span>
                     <span className="text-xs text-red-600 flex-1 min-w-[200px] truncate" title={f.reason}>{f.reason}</span>
                     <button type="button" onClick={() => retry.mutate(f.id)} disabled={retry.isPending} className="text-xs font-semibold text-blue-600 hover:underline inline-flex items-center gap-1"><RefreshCw size={12} /> Send again</button>
                   </div>
                 ))}
               </div>
-            ) : <p className="text-xs text-gray-400">Skipped emails had no address, an opted-out customer, or email not set up (Settings &gt; Email). Failed ones are tried again automatically.</p>}
+            ) : <p className="text-xs text-gray-400">Skipped messages had no phone number or email address, an opted-out customer, or WhatsApp / email not set up (Settings). Failed ones are tried again automatically.</p>}
           </div>
         </>
       )}

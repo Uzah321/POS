@@ -85,10 +85,16 @@ export const customersApi = {
 // The loyalty programme — the till's lookups, a customer's points, the dashboard.
 export const loyaltyApi = {
   // What the till shows for a customer on a sale of this total (base currency).
-  checkout: (customerId: number, params: { total: number; branch_id?: number }) => api.get(`/loyalty/customers/${customerId}/checkout`, { params }),
+  // `card`: the loyalty card the till scanned, when redeeming needs it.
+  checkout: (customerId: number, params: { total: number; branch_id?: number; card?: string }) => api.get(`/loyalty/customers/${customerId}/checkout`, { params }),
   // A new customer, joined to the programme; 409 with the existing one when their phone or email is already on file.
-  register: (data: { name: string; phone?: string; email?: string; date_of_birth?: string; loyalty_emails?: boolean; branch_id?: number }) => api.post('/loyalty/customers', data),
-  enrol: (customerId: number) => api.post(`/loyalty/customers/${customerId}/enrol`),
+  register: (data: MemberDetails & { name: string; branch_id?: number }) => api.post('/loyalty/customers', data),
+  // An existing customer joins; any details sent (date of birth, card…) are saved first.
+  enrol: (customerId: number, data?: MemberDetails) => api.post(`/loyalty/customers/${customerId}/enrol`, data ?? {}),
+  // The member holding a loyalty card (404 when no one does).
+  card: (number: string) => api.get(`/loyalty/cards/${encodeURIComponent(number)}`),
+  // A card number no one holds, for a card the store prints.
+  newCard: () => api.get('/loyalty/cards/new'),
   profile: (customerId: number, params?: object) => api.get(`/loyalty/customers/${customerId}`, { params }),
   adjust: (customerId: number, data: { points: number; reason: string; request_key: string }) => api.post(`/loyalty/customers/${customerId}/adjust`, data),
   preview: (data: { amount: number; settings: Record<string, string> }) => api.post('/loyalty/preview', data),
@@ -131,6 +137,10 @@ export const expensesApi = {
   update: (id: number, data: object) => api.put(`/expenses/${id}`, data),
   delete: (id: number) => api.delete(`/expenses/${id}`),
   categories: () => api.get('/expense-categories'),
+  /** Balance sheet money lines it can be paid from, and the leases the branch pays rent on. */
+  paymentOptions: (params?: object) => api.get('/expenses/payment-options', { params }),
+  pay: (id: number, data: object) => api.post(`/expenses/${id}/pay`, data),
+  unpay: (id: number) => api.post(`/expenses/${id}/unpay`),
 };
 
 export const reportsApi = {
@@ -171,6 +181,25 @@ export const usersApi = {
   create: (data: object) => api.post('/users', data),
   update: (id: number, data: object) => api.put(`/users/${id}`, data),
   delete: (id: number) => api.delete(`/users/${id}`),
+};
+
+/** A loyalty member's details, as signing up sends them. */
+export interface MemberDetails {
+  phone?: string;
+  email?: string;
+  date_of_birth?: string;
+  loyalty_card_number?: string;
+  issue_card?: boolean;
+  loyalty_emails?: boolean;
+  loyalty_whatsapp?: boolean;
+}
+
+/** Settings > WhatsApp: the connection to Meta's WhatsApp Cloud API. */
+export const whatsappApi = {
+  status: () => api.get('/whatsapp/status'),
+  submitTemplates: () => api.post('/whatsapp/templates'),
+  test: (to: string, template: string) => api.post('/whatsapp/test', { to, template }),
+  subscribe: () => api.post('/whatsapp/webhook/subscribe'),
 };
 
 export const settingsApi = {

@@ -88,6 +88,11 @@ Route::post('/auth/login', [AuthController::class, 'login'])->middleware('thrott
 // License check-in — clients call this on the vendor's server (LICENSE_SERVER=true). Public but throttled; answers are signed.
 Route::post('/license/check', [LicenseController::class, 'check'])->middleware('throttle:30,1');
 
+// WhatsApp's webhook: Meta checks the address (GET) and sends message reports
+// and customers' replies (POST, signed with the app secret — see WhatsAppController).
+Route::get('/whatsapp/webhook', [\App\Http\Controllers\Api\WhatsAppController::class, 'verify'])->middleware('throttle:30,1');
+Route::post('/whatsapp/webhook', [\App\Http\Controllers\Api\WhatsAppController::class, 'receive'])->middleware('throttle:600,1');
+
 // Protected routes
 Route::middleware(['auth:sanctum', 'license'])->group(function () {
     // License — status is visible to everyone signed in; changing it is admin-only.
@@ -172,6 +177,8 @@ Route::middleware(['auth:sanctum', 'license'])->group(function () {
         Route::get('/customers/{customer}/checkout', 'checkout');
         Route::post('/customers/{customer}/enrol', 'enrol');
         Route::post('/customers/{customer}/adjust', 'adjust');
+        Route::get('/cards/new', 'newCard');
+        Route::get('/cards/{number}', 'card');
         Route::get('/dashboard', 'dashboard');
         Route::get('/activity', 'activity');
         Route::get('/notifications', 'notifications');
@@ -200,6 +207,9 @@ Route::middleware(['auth:sanctum', 'license'])->group(function () {
     // Expenses — matches /expenses frontend route's view_expenses gate
     Route::middleware('permission:view_expenses')->group(function () {
         Route::get('/expense-categories', [ExpenseController::class, 'categories']);
+        Route::get('/expenses/payment-options', [ExpenseController::class, 'paymentOptions']);
+        Route::post('/expenses/{expense}/pay', [ExpenseController::class, 'pay']);
+        Route::post('/expenses/{expense}/unpay', [ExpenseController::class, 'unpay']);
         Route::apiResource('expenses', ExpenseController::class)->except(['show']);
     });
 
@@ -328,6 +338,11 @@ Route::middleware(['auth:sanctum', 'license'])->group(function () {
         Route::get('/settings/zimra-vat', [\App\Http\Controllers\Api\SettingController::class, 'zimraVat']);
         Route::post('/settings', [\App\Http\Controllers\Api\SettingController::class, 'update']);
         Route::post('/settings/test-email', [\App\Http\Controllers\Api\SettingController::class, 'testEmail'])->middleware('throttle:10,1');
+        // Settings > WhatsApp
+        Route::get('/whatsapp/status', [\App\Http\Controllers\Api\WhatsAppController::class, 'status']);
+        Route::post('/whatsapp/templates', [\App\Http\Controllers\Api\WhatsAppController::class, 'submitTemplates'])->middleware('throttle:10,1');
+        Route::post('/whatsapp/test', [\App\Http\Controllers\Api\WhatsAppController::class, 'test'])->middleware('throttle:10,1');
+        Route::post('/whatsapp/webhook/subscribe', [\App\Http\Controllers\Api\WhatsAppController::class, 'subscribe'])->middleware('throttle:10,1');
     });
 
     // Audit log — matches /audit-logs frontend route's manage_settings gate
@@ -450,7 +465,8 @@ Route::middleware(['auth:sanctum', 'license'])->group(function () {
 
     // Cashflow, Salaries, Rentals — all match their frontend routes' view_reports gate
     Route::middleware('permission:view_reports')->group(function () {
-        Route::apiResource('cashflow', CashflowController::class)->only(['index', 'store', 'update', 'destroy']);
+        // {cashflowEntry}, the controller's parameter: as {cashflow} nothing was found, and editing or deleting an entry quietly did nothing.
+        Route::apiResource('cashflow', CashflowController::class)->only(['index', 'store', 'update', 'destroy'])->parameters(['cashflow' => 'cashflowEntry']);
 
         Route::post('/salaries/{salary}/mark-paid', [SalaryController::class, 'markPaid']);
         Route::apiResource('salaries', SalaryController::class)->only(['index', 'store', 'update', 'destroy']);

@@ -12,12 +12,15 @@ use Illuminate\Support\Facades\DB;
  * report, the dashboard and End of Day — kept in one place so each screen
  * subtracts exactly the same figures for the same dates:
  *
- *  - expenses: approved expenses, by expense_date
+ *  - expenses: approved expenses once they're paid, by the day they were paid
+ *    (paid_on); one recorded but not paid yet doesn't count — it's money owed
+ *    (the balance sheet shows it) until it's paid
  *  - salaries: gross salary (basic + allowances — PAYE/NSSA are still money the
  *    business pays out) of salaries marked paid, by paid_at; pending salaries
  *    don't count until they're actually paid
  *  - rent:     payments recorded against rentals the business pays (flow_type
- *    'expense'), by payment_date; rent the business collects isn't deducted
+ *    'expense'), by payment_date; rent the business collects isn't deducted,
+ *    and a payment that is a rent expense from the Expenses page counts there
  *
  * Dates are inclusive 'Y-m-d' strings. Raw SUM()s come back from Postgres as
  * strings, so every figure is cast to float.
@@ -29,7 +32,7 @@ class OperatingCosts
     {
         $expenses = (float) Expense::where('status', 'approved')
             ->when($branchId, fn($q) => $q->where('branch_id', $branchId))
-            ->whereBetween('expense_date', [$from, $to])
+            ->whereBetween('paid_on', [$from, $to])
             ->sum('amount');
 
         $salaries = (float) Salary::where('status', 'paid')
@@ -53,7 +56,7 @@ class OperatingCosts
     public static function byBranch(string $from, string $to): Collection
     {
         $expenses = Expense::where('status', 'approved')
-            ->whereBetween('expense_date', [$from, $to])
+            ->whereBetween('paid_on', [$from, $to])
             ->groupBy('branch_id')
             ->selectRaw('branch_id, SUM(amount) as total')
             ->pluck('total', 'branch_id');
@@ -88,6 +91,7 @@ class OperatingCosts
         return DB::table('rental_payments')
             ->join('rentals', 'rentals.id', '=', 'rental_payments.rental_id')
             ->where('rentals.flow_type', 'expense')
+            ->whereNull('rental_payments.expense_id')
             ->whereBetween('rental_payments.payment_date', [$from, $to]);
     }
 

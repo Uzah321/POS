@@ -20,6 +20,7 @@ import { companyLogo, drawOnWhite, loadImage } from '../companyLogo';
 import { bridgePrint, bridgePrinters } from './printBridge';
 import { qzPrintRaw, qzPrinters } from './qzTray';
 import { printViaRawbt } from './rawbt';
+import { offerTapToPrint } from './tapToPrint';
 import { useHardwareStore, type ChosenPrinter } from '../../stores/hardwareStore';
 import { goFiscalApi } from '../../api';
 
@@ -136,6 +137,7 @@ const ESC_BOLD_OFF    = bytes(ESC, 0x45, 0x00);
 const ESC_DWIDTH_ON   = bytes(GS,  0x21, 0x11);
 const ESC_DWIDTH_OFF  = bytes(GS,  0x21, 0x00);
 const ESC_TRIPLE_ON   = bytes(GS,  0x21, 0x22); // 3× width and height; ESC_DWIDTH_OFF ends it
+const ESC_DHEIGHT_ON  = bytes(GS,  0x21, 0x01); // double height only: tall, a full line of characters; ESC_DWIDTH_OFF ends it
 const ESC_CUT         = bytes(GS,  0x56, 0x42, 0x00);
 const CASH_DRAWER     = bytes(ESC, 0x70, 0x00, 0x19, 0x78);
 
@@ -683,18 +685,18 @@ function buildEscPosReceipt(d: ReceiptData, logo: Uint8Array | null = null, W = 
     ESC_ALIGN_CENTER,
     ...(logo && v.logo ? [logo, bytes(LF)] : []),
     ...(v.fiscalTitle ? [ESC_BOLD_ON, line(cut(fiscalHeading(), W)), ESC_BOLD_OFF, bytes(LF)] : []),
-    ESC_DWIDTH_ON, line(cut(d.storeName, W / 2)), ESC_DWIDTH_OFF,
+    ...storeNameLines(d.storeName, W),
   ];
 
   if (d.branchName && d.branchName !== d.storeName) {
-    parts.push(ESC_BOLD_ON, line(cut(d.branchName, W)), ESC_BOLD_OFF);
+    parts.push(ESC_BOLD_ON, ...wrapText(d.branchName, W).map((l) => line(l)), ESC_BOLD_OFF);
   }
   if (d.tradingName && d.tradingName !== d.storeName) {
-    parts.push(line('T/A'), ESC_BOLD_ON, line(cut(d.tradingName, W)), ESC_BOLD_OFF);
+    parts.push(line('T/A'), ESC_BOLD_ON, ...wrapText(d.tradingName, W).map((l) => line(l)), ESC_BOLD_OFF);
   }
   if (d.storeAddress && v.address) {
     for (const seg of d.storeAddress.split(/[,\n]/).map(s => s.trim()).filter(Boolean)) {
-      parts.push(line(cut(seg, W)));
+      parts.push(...wrapText(seg, W).map((l) => line(l)));
     }
   }
   parts.push(divider('-', W));
@@ -805,7 +807,22 @@ function buildEscPosReceipt(d: ReceiptData, logo: Uint8Array | null = null, W = 
 export type PrinterRole = 'receipt' | 'kitchen';
 
 interface UsbConnection { device: any; iface: number; endpoint: number }
-interface BleConnection { device: any; characteristic: any }
+// The parts of Web Bluetooth used here (TypeScript's DOM types don't include it).
+interface BleCharacteristic {
+  properties?: { write?: boolean; writeWithoutResponse?: boolean };
+  writeValue(value: BufferSource): Promise<void>;
+  writeValueWithoutResponse(value: BufferSource): Promise<void>;
+}
+interface BleServer { getPrimaryService(uuid: string): Promise<{ getCharacteristics(): Promise<BleCharacteristic[]> }> }
+interface BleDevice { id: string; name?: string; gatt?: { connected: boolean; connect(): Promise<BleServer>; disconnect(): void } }
+interface WebBluetooth {
+  requestDevice(options: { acceptAllDevices: boolean; optionalServices: string[] }): Promise<BleDevice>;
+  getDevices?: () => Promise<BleDevice[]>;
+}
+const webBluetooth = (): WebBluetooth | undefined => (navigator as Navigator & { bluetooth?: WebBluetooth }).bluetooth;
+
+// characteristic is null until the printer is (re)connected.
+interface BleConnection { device: BleDevice; characteristic: BleCharacteristic | null }
 
 const usbConnections: Partial<Record<PrinterRole, UsbConnection>> = {};
 const bleConnections: Partial<Record<PrinterRole, BleConnection>> = {};
@@ -914,61 +931,175 @@ const BLE_PRINTER_SERVICES = [
   'e7810a71-73ae-499d-8c15-faa9aef0c3f2', // Nordic UART-style custom service
 ];
 
-export async function connectBluetoothPrinter(role: PrinterRole = 'receipt'): Promise<{ name: string }> {
-  if (!('bluetooth' in navigator)) throw new Error('Web Bluetooth not supported in this browser');
-  const device = await (navigator as any).bluetooth.requestDevice({
+// How long to wait for a printer that was switched off, asleep or out of range.
+const BLE_CONNECT_MS = 12000;
+
+/** Connects to the printer and finds what it prints through. */
+async function openBle(device: BleDevice): Promise<BleCharacteristic> {
+  const gatt = device.gatt;
+  if (!gatt) throw new Error('Connected, but no printable service found on this device — it may use a proprietary protocol');
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const gaveUp = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error('timeout')), BLE_CONNECT_MS);
+  });
+  try {
+    const server = await Promise.race([gatt.connect(), gaveUp]);
+    for (const serviceUuid of BLE_PRINTER_SERVICES) {
+      try {
+        const service = await Promise.race([server.getPrimaryService(serviceUuid), gaveUp]);
+        const chars = await service.getCharacteristics();
+        const characteristic = chars.find((c) => c.properties?.writeWithoutResponse || c.properties?.write);
+        if (characteristic) return characteristic;
+      } catch (e) {
+        if ((e as Error)?.message === 'timeout') throw e;
+        // This device doesn't expose that particular service — try the next one.
+      }
+    }
+    try { gatt.disconnect(); } catch { /* already gone */ }
+    throw new Error('Connected, but no printable service found on this device — it may use a proprietary protocol');
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/** Lets go of a printer's connection, unless a role still prints to it. */
+function releaseBle(device: BleDevice): void {
+  if (Object.values(bleConnections).some((c) => c?.device === device)) return;
+  if (device.gatt?.connected) {
+    try { device.gatt.disconnect(); } catch { /* already gone */ }
+  }
+}
+
+export async function connectBluetoothPrinter(role: PrinterRole = 'receipt'): Promise<{ name: string; id: string }> {
+  const bluetooth = webBluetooth();
+  if (!bluetooth) throw new Error('Web Bluetooth not supported in this browser');
+  const device = await bluetooth.requestDevice({
     acceptAllDevices: true,
     optionalServices: BLE_PRINTER_SERVICES,
   });
-  const server = await device.gatt.connect();
+  const characteristic = await openBle(device);
 
-  let characteristic: any = null;
-  for (const serviceUuid of BLE_PRINTER_SERVICES) {
-    try {
-      const service = await server.getPrimaryService(serviceUuid);
-      const chars = await service.getCharacteristics();
-      characteristic = chars.find((c: any) => c.properties.writeWithoutResponse || c.properties.write) ?? null;
-      if (characteristic) break;
-    } catch {
-      // This device doesn't expose that particular service — try the next one.
-    }
-  }
-
-  if (!characteristic) {
-    try { device.gatt.disconnect(); } catch {}
-    throw new Error('Connected, but no printable service found on this device — it may use a proprietary protocol');
-  }
-
-  await disconnectBluetoothPrinter(role);
+  const previous = bleConnections[role];
   bleConnections[role] = { device, characteristic };
-  return { name: device.name ?? 'Bluetooth Printer' };
+  // The other role printing to this same printer uses the fresh connection too.
+  for (const c of Object.values(bleConnections)) if (c?.device === device) c.characteristic = characteristic;
+  // Let go of the printer this role used before — but not when it's this one:
+  // the browser hands back the same device every time, and disconnecting it
+  // cut the connection just made (reconnected after the printer was switched
+  // off and on, it showed connected and nothing printed: "GATT Server is
+  // disconnected").
+  if (previous && previous.device !== device) releaseBle(previous.device);
+  return { name: device.name ?? 'Bluetooth Printer', id: device.id };
+}
+
+/**
+ * After Core is reopened: finds the role's printer again among those this
+ * browser remembers (navigator.bluetooth.getDevices, no tap needed) and
+ * connects in the background. Browsers without it need one tap to reconnect —
+ * the till offers that button when a bill is ready. Returns whether the
+ * printer was found.
+ */
+export async function reconnectBluetoothPrinter(role: PrinterRole, deviceId: string | null | undefined): Promise<boolean> {
+  if (bleConnections[role]) return true;
+  const getDevices = webBluetooth()?.getDevices;
+  if (!deviceId || typeof getDevices !== 'function') return false;
+  try {
+    const device = (await getDevices.call(webBluetooth())).find((d) => d.id === deviceId);
+    if (!device) return false;
+    bleConnections[role] = { device, characteristic: null };
+    // Connect now so the first bill is quick; if the printer is off, the first bill connects.
+    void readyBle(role).catch(() => {});
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 export async function disconnectBluetoothPrinter(role: PrinterRole = 'receipt'): Promise<void> {
   const conn = bleConnections[role];
   if (!conn) return;
   delete bleConnections[role];
-  if (Object.values(bleConnections).some((c) => c?.device === conn.device)) return;
-  if (conn.device?.gatt?.connected) {
-    try { conn.device.gatt.disconnect(); } catch {}
+  releaseBle(conn.device);
+}
+
+/**
+ * The role's printer ready to print, connecting again if the connection
+ * dropped (the printer was switched off and on, went out of range, or the
+ * tablet slept). The page already holds the printer, so no tap is needed.
+ */
+async function readyBle(role: PrinterRole, fresh = false): Promise<BleCharacteristic> {
+  const conn = bleConnections[role];
+  if (!conn) throw new Error('No Bluetooth printer connected');
+  if (!fresh && conn.characteristic && conn.device.gatt?.connected) return conn.characteristic;
+  if (fresh) {
+    // The connection may say it's up after the printer went away: start again.
+    try { conn.device.gatt?.disconnect(); } catch { /* already gone */ }
+  }
+  try {
+    const characteristic = await openBle(conn.device);
+    for (const c of Object.values(bleConnections)) if (c?.device === conn.device) c.characteristic = characteristic;
+    return characteristic;
+  } catch (e) {
+    conn.characteristic = null;
+    if ((e as Error)?.message?.startsWith('Connected, but')) throw e;
+    throw new Error(`The Bluetooth printer${conn.device.name ? ` (${conn.device.name})` : ''} isn't answering — check it's switched on and nearby, then try again.`);
+  }
+}
+
+class NothingSent extends Error {}
+
+async function writeBle(characteristic: BleCharacteristic, data: Uint8Array): Promise<void> {
+  // BLE writes are capped by the negotiated ATT MTU (often just 20 bytes) —
+  // chunk so this works regardless of what the connected stack negotiated.
+  const CHUNK = 100;
+  const canWriteWithoutResponse = !!characteristic.properties?.writeWithoutResponse;
+  for (let offset = 0; offset < data.length; offset += CHUNK) {
+    const chunk = data.slice(offset, offset + CHUNK);
+    try {
+      if (canWriteWithoutResponse) await characteristic.writeValueWithoutResponse(chunk);
+      else await characteristic.writeValue(chunk);
+    } catch (e) {
+      throw offset === 0 ? new NothingSent((e as Error)?.message ?? String(e)) : e;
+    }
+    await new Promise((r) => setTimeout(r, 20));
   }
 }
 
 function sendToBluetooth(data: Uint8Array, role: PrinterRole = 'receipt'): Promise<void> {
   return queued(role, async () => {
-    const characteristic = bleConnections[role]?.characteristic;
-    if (!characteristic) throw new Error('No Bluetooth printer connected');
-    // BLE writes are capped by the negotiated ATT MTU (often just 20 bytes) —
-    // chunk so this works regardless of what the connected stack negotiated.
-    const CHUNK = 100;
-    const canWriteWithoutResponse = !!characteristic.properties?.writeWithoutResponse;
-    for (let offset = 0; offset < data.length; offset += CHUNK) {
-      const chunk = data.slice(offset, offset + CHUNK);
-      if (canWriteWithoutResponse) await characteristic.writeValueWithoutResponse(chunk);
-      else await characteristic.writeValue(chunk);
-      await new Promise((r) => setTimeout(r, 20));
+    try {
+      await writeBle(await readyBle(role), data);
+    } catch (e) {
+      // A connection that dropped without saying so: connect afresh and send
+      // again — only when none of it reached the printer, so a bill that was
+      // cut off half way isn't printed twice.
+      if (!(e instanceof NothingSent)) throw e;
+      await writeBle(await readyBle(role, true), data);
     }
   });
+}
+
+/**
+ * A bill on a role's Bluetooth printer. When it can't print — the printer is
+ * off, or Core was reopened and the browser needs a tap before it may connect
+ * again — a button on the till's screen prints it with one tap.
+ */
+async function printOverBluetooth(bytes: Uint8Array, role: PrinterRole, what: string): Promise<void> {
+  if (!bleConnections[role]) {
+    offerTapToPrint(`${what} is ready — the Bluetooth printer needs connecting again.`, 'Connect & print', async () => {
+      const info = await connectBluetoothPrinter(role);
+      useHardwareStore.getState().update(role === 'receipt'
+        ? { printerName: info.name, printerBluetoothId: info.id }
+        : { kitchenPrinterName: info.name, kitchenPrinterBluetoothId: info.id });
+      await sendToBluetooth(bytes, role);
+    }, `ble-${role}`);
+    return;
+  }
+  try {
+    await sendToBluetooth(bytes, role);
+  } catch (e) {
+    offerTapToPrint(`${what} didn't print. ${(e as Error)?.message ?? ''}`, 'Try again', () => sendToBluetooth(bytes, role), `ble-${role}`);
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -1061,7 +1192,7 @@ export async function printReceipt(
 async function printBill(data: ReceiptData, mode: ResolvedPrintMode, printers: ChosenPrinter[]): Promise<void> {
   // Printing straight to a printer can wait for the receipt's fiscal result;
   // the print dialog's window can't open late (popup blockers), so it waits inside.
-  const direct = (mode === 'webusb' && !!usbConnections.receipt) || (mode === 'webbluetooth' && !!bleConnections.receipt)
+  const direct = (mode === 'webusb' && !!usbConnections.receipt) || mode === 'webbluetooth'
     || (mode === 'system' && printers.length > 0) || mode === 'rawbt';
   if (direct) data = await withFiscalResult(data);
 
@@ -1074,8 +1205,9 @@ async function printBill(data: ReceiptData, mode: ResolvedPrintMode, printers: C
     await sendToUsb(buildEscPosReceipt(data, await escPosLogo(data.logo)), 'receipt');
     return;
   }
-  if (mode === 'webbluetooth' && bleConnections.receipt) {
-    await sendToBluetooth(buildEscPosReceipt(data, await escPosLogo(data.logo)), 'receipt');
+  if (mode === 'webbluetooth') {
+    // Not connected (Core was reopened): a button connects and prints, rather than the print dialog.
+    await printOverBluetooth(buildEscPosReceipt(data, await escPosLogo(data.logo)), 'receipt', 'The receipt');
     return;
   }
   if (mode === 'system') {
@@ -1155,6 +1287,22 @@ export function kitchenOrderLabel(sale: any, fallback: string): string {
 
 function kitchenQty(item: KitchenTicketItem): string {
   return item.soldByWeight ? `${item.qty.toFixed(3)}kg` : `${+item.qty.toFixed(3)}`;
+}
+
+/**
+ * The shop's name at the top of a receipt, as big as it fits and never cut
+ * short ("Abroad Enterprises Pvt Ltd" once printed as "Abroad Enterpri."):
+ * double width and height when it fits on two lines of half the characters,
+ * whole words to a line; otherwise double height alone, which keeps a full
+ * line of characters, wrapped at spaces.
+ */
+function storeNameLines(name: string, W: number): Uint8Array[] {
+  const half = Math.floor(W / 2);
+  const wide = wrapText(name, half);
+  if (wide.length <= 2 && name.split(/\s+/).every((word) => word.length <= half)) {
+    return [ESC_DWIDTH_ON, ...wide.map((l) => line(l)), ESC_DWIDTH_OFF];
+  }
+  return [ESC_DHEIGHT_ON, ...wrapText(name, W).map((l) => line(l)), ESC_DWIDTH_OFF];
 }
 
 /** Word-wraps to `width` columns (ESC/POS has no automatic wrapping we can rely on). */

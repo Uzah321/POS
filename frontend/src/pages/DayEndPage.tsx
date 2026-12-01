@@ -169,23 +169,24 @@ function downloadDayEndPdf(opts: { companyName: string; report: DayEndReport; ca
     autoTable(doc, {
       startY: y + 8,
       margin: { left: margin, right: margin },
-      head: [['Currency', 'Taken', 'Refunded', 'Exchanged', 'Expected', 'Counted', 'Difference']],
+      head: [['Currency', 'Taken', 'Refunded', 'Exchanged', 'Paid out', 'Expected', 'Counted', 'Difference']],
       body: [
         ...lines.map((l) => [
           l.code,
           inCurrency(l.symbol, l.cash_in),
           inCurrency(l.symbol, l.refunds_out),
           l.exchanged_in || l.exchanged_out ? inCurrency(l.symbol, l.exchanged_in - l.exchanged_out) : '-',
+          l.paid_out ? inCurrency(l.symbol, l.paid_out) : '-',
           inCurrency(l.symbol, l.expected),
           l.counted == null ? '-' : inCurrency(l.symbol, l.counted),
           l.variance == null ? '-' : inCurrency(l.symbol, l.variance),
         ]),
-        ['All together (USD)', '', '', '', inCurrency('$', t.expected), t.counted == null ? '-' : inCurrency('$', t.counted), t.variance == null ? '-' : inCurrency('$', t.variance)],
+        ['All together (USD)', '', '', '', '', inCurrency('$', t.expected), t.counted == null ? '-' : inCurrency('$', t.counted), t.variance == null ? '-' : inCurrency('$', t.variance)],
       ],
       theme: 'grid',
       styles: { font: 'helvetica', fontSize: 8.5, cellPadding: 4 },
       headStyles: { fillColor: [30, 41, 59], textColor: 255, fontStyle: 'bold' },
-      columnStyles: { 1: { halign: 'right' }, 2: { halign: 'right' }, 3: { halign: 'right' }, 4: { halign: 'right' }, 5: { halign: 'right' }, 6: { halign: 'right' } },
+      columnStyles: { 1: { halign: 'right' }, 2: { halign: 'right' }, 3: { halign: 'right' }, 4: { halign: 'right' }, 5: { halign: 'right' }, 6: { halign: 'right' }, 7: { halign: 'right' } },
     });
     y = lastY() + 8;
     const note = ratesNote(lines);

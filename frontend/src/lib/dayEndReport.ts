@@ -219,15 +219,15 @@ export function downloadDayEndExcel(opts: {
     const own = (n: number | null | undefined): Cell => (n == null ? '' : { money: Number(n) });
     const usd = (n: number | null | undefined): Cell => (n == null ? '' : { money: Math.round(Number(n) * 100) / 100 });
     XLSX.utils.book_append_sheet(wb, buildSheet([
-      ['Currency', 'Rate (per USD)', 'Cash taken', 'Refunded', 'Exchanged in', 'Exchanged out', 'Expected', 'Counted', 'Difference', 'Expected (USD)', 'Counted (USD)', 'Difference (USD)'],
-      ...lines.map((l): Cell[] => [l.code, Number(l.rate), own(l.cash_in), own(l.refunds_out), own(l.exchanged_in), own(l.exchanged_out), own(l.expected), own(l.counted), own(l.variance), usd(l.expected_base), usd(l.counted_base), usd(l.variance_base)]),
-      ['All together (USD)', '', '', '', '', '', '', '', '',
+      ['Currency', 'Rate (per USD)', 'Cash taken', 'Refunded', 'Exchanged in', 'Exchanged out', 'Paid out (expenses)', 'Expected', 'Counted', 'Difference', 'Expected (USD)', 'Counted (USD)', 'Difference (USD)'],
+      ...lines.map((l): Cell[] => [l.code, Number(l.rate), own(l.cash_in), own(l.refunds_out), own(l.exchanged_in), own(l.exchanged_out), own(l.paid_out ?? 0), own(l.expected), own(l.counted), own(l.variance), usd(l.expected_base), usd(l.counted_base), usd(l.variance_base)]),
+      ['All together (USD)', '', '', '', '', '', '', '', '', '',
         usd(lines.reduce((s, l) => s + Number(l.expected_base), 0)),
         lines.some((l) => l.counted != null) ? usd(lines.reduce((s, l) => s + Number(l.counted_base ?? 0), 0)) : '',
         lines.some((l) => l.counted != null) ? usd(lines.reduce((s, l) => s + Number(l.variance_base ?? 0), 0)) : ''],
       [],
       ['Each currency is checked in its own money; the USD columns add them up at the rate shown.'],
-    ], [20, 14, 13, 12, 13, 13, 13, 13, 13, 15, 15, 16]), 'Cash by currency');
+    ], [20, 14, 13, 12, 13, 13, 16, 13, 13, 13, 15, 15, 16]), 'Cash by currency');
   }
 
   const takings = r.payments_by_currency ?? [];

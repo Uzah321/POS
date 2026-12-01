@@ -190,7 +190,8 @@ class DayEndReportTest extends TestCase
         SaleItem::create(['sale_id' => $other->id, 'product_id' => $bread->id, 'quantity' => 2, 'unit_price' => 1, 'cost_price' => 0.6, 'subtotal' => 2, 'total' => 2]);
         $this->refund($sale, 1);
         Expense::create(['branch_id' => $this->branch->id, 'expense_category_id' => ExpenseCategory::value('id'), 'user_id' => $this->manager->id,
-            'description' => 'Bread delivery', 'amount' => 0.5, 'expense_date' => $this->today, 'payment_method' => 'cash', 'status' => 'approved']);
+            'description' => 'Bread delivery', 'amount' => 0.5, 'expense_date' => $this->today, 'payment_method' => 'cash', 'status' => 'approved',
+            'paid_on' => $this->today, 'paid_at' => now(), 'paid_from' => 'elsewhere']);
 
         $r = $this->report();
 

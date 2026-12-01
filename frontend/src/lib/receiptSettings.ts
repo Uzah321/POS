@@ -8,7 +8,6 @@ export interface ReceiptSettings {
   fontFamily: 'courier' | 'arial' | 'verdana' | 'georgia';
   fontSize: 10 | 11 | 12 | 13 | 14;
   paperWidth: '58mm' | '80mm' | 'a4';
-  headerTitle: string;
   dividerStyle: 'dashed' | 'solid' | 'double';
 }
 
@@ -24,7 +23,6 @@ export const DEFAULT_RECEIPT_SETTINGS: ReceiptSettings = {
   fontFamily: 'courier',
   fontSize: 11,
   paperWidth: '80mm',
-  headerTitle: '***FISCAL TAX INVOICE***',
   dividerStyle: 'dashed',
 };
 

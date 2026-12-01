@@ -6,7 +6,8 @@ import 'package:core_pos/printing/receipt.dart';
 import 'package:core_pos/ui/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-Receipt _receipt({String? qrUrl, int? globalNo, String symbol = r'$', String code = 'USD', double rate = 1, String storeName = 'Msilisi Stationers'}) => Receipt(
+Receipt _receipt({String? qrUrl, int? globalNo, String symbol = r'$', String code = 'USD', double rate = 1, String storeName = 'Msilisi Stationers', Set<String> hidden = const {}}) => Receipt(
+      hidden: hidden,
       storeName: storeName,
       address: '12 Main Street, Bulawayo',
       reference: 'SALE-ABC123',
@@ -78,6 +79,20 @@ void main() {
     for (final line in text.split('\n')) {
       expect(line.length, lessThanOrEqualTo(32), reason: 'every line fits a 58 mm roll: "$line"');
     }
+  });
+
+  test('"FISCAL TAX INVOICE" prints once, at the bottom, and goes when switched off', () {
+    final text = escPosToText(buildEscPos(_receipt()));
+    expect('FISCAL TAX INVOICE'.allMatches(text).length, 1, reason: 'once only');
+    expect(text.indexOf('FISCAL TAX INVOICE'), greaterThan(text.indexOf('CHANGE')), reason: 'near the bottom, not under the logo');
+    expect(text, isNot(contains('***FISCAL')));
+
+    final off = escPosToText(buildEscPos(_receipt(hidden: {'receipt_fiscal_title'})));
+    expect(off, isNot(contains('FISCAL TAX INVOICE')));
+
+    // A receipt ZIMRA fiscalised keeps it, as ZIMRA requires.
+    final fiscalised = escPosToText(buildEscPos(_receipt(hidden: {'receipt_fiscal_title'}, globalNo: 12, qrUrl: 'https://fdms.zimra.co.zw/123')));
+    expect('FISCAL TAX INVOICE'.allMatches(fiscalised).length, 1);
   });
 
   test("a long shop name prints whole, not cut short", () {

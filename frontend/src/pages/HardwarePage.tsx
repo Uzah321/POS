@@ -570,10 +570,11 @@ export default function HardwarePage() {
                   ))}
                 </div>
                 <p className="text-xs text-gray-400">
-                  {receipt.layout === 'fiscal'  && 'Full fiscal tax invoice with VAT breakdown, item codes, and payment summary.'}
-                  {receipt.layout === 'simple'  && 'Store name, items with qty and price, subtotals, cashier name.'}
-                  {receipt.layout === 'minimal' && 'Bare minimum: store name, item totals, grand total, payment method.'}
+                  {receipt.layout === 'fiscal'  && 'Full tax invoice with VAT breakdown, item codes and payment summary, and "FISCAL TAX INVOICE" near the bottom (if switched on in Settings › Receipts & Invoices).'}
+                  {receipt.layout === 'simple'  && 'Store name, items with qty and price, subtotals, cashier name. No "FISCAL TAX INVOICE" line.'}
+                  {receipt.layout === 'minimal' && 'Bare minimum: store name, item totals, grand total, payment method. No "FISCAL TAX INVOICE" line.'}
                 </p>
+                <p className="text-xs text-gray-400 mt-1">A receipt ZIMRA has fiscalised always prints as a fiscal tax invoice, as ZIMRA requires.</p>
               </Card>
 
               <Card title="Font & Paper">
@@ -614,18 +615,6 @@ export default function HardwarePage() {
                     </select>
                   </div>
                 </div>
-                {receipt.layout === 'fiscal' && (
-                  <div className="mt-3">
-                    <label className="text-xs text-gray-500 block mb-1">Header Title</label>
-                    <input value={receipt.headerTitle} onChange={e => setR('headerTitle', e.target.value)}
-                      placeholder="***FISCAL TAX INVOICE***"
-                      className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm" />
-                    <p className="text-xs text-gray-400 mt-1">
-                      To leave it off (and the "FISCAL TAX INVOICE" line near the bottom), turn off
-                      {' '}<b>Print "FISCAL TAX INVOICE" on Receipts</b> in Settings.
-                    </p>
-                  </div>
-                )}
               </Card>
 
               <Card title="What the Receipt Shows">
@@ -641,7 +630,6 @@ export default function HardwarePage() {
                 <div className="border border-gray-200 rounded-lg bg-gray-50 p-3 max-w-[180px]"
                   style={{ fontFamily: FONT_FAMILY_MAP[receipt.fontFamily], fontSize: `${receipt.fontSize}px`, lineHeight: '1.5' }}>
                   {logo && previewShow.logo && <img src={logo} alt="" className="block mx-auto mb-1 max-w-full max-h-24" />}
-                  <div className="font-bold text-center text-xs">{receipt.layout === 'fiscal' && previewShow.fiscalTitle ? (receipt.headerTitle || '***FISCAL TAX INVOICE***') : ''}</div>
                   <div className="font-bold text-center">{receipt.layout !== 'fiscal' ? previewName : ''}</div>
                   {receipt.layout === 'fiscal' && <div className="font-bold text-center" style={{ fontSize: `${receipt.fontSize + 2}px` }}>{previewName}</div>}
                   {receipt.layout !== 'minimal' && previewShow.address && previewCompany.storeAddress && <div className="text-center text-[10px] text-gray-600">{previewCompany.storeAddress}</div>}
@@ -655,6 +643,7 @@ export default function HardwarePage() {
                   <div className="my-1" style={{ borderTop: '1px dashed #999' }} />
                   {previewShow.payment && <div>CASH</div>}
                   {previewShow.cashier && <div>Cashier: Jane</div>}
+                  {receipt.layout === 'fiscal' && previewShow.fiscalTitle && <div className="font-bold text-center text-xs mt-1">FISCAL TAX INVOICE</div>}
                 </div>
               </Card>
             </div>

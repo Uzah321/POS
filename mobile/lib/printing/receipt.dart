@@ -329,12 +329,7 @@ Uint8List buildEscPos(Receipt d, {Uint8List? logo, int width = 32}) {
     add(logo);
     out.addByte(_lf);
   }
-  if (d.shows('receipt_fiscal_title')) {
-    add(_boldOn);
-    line('***FISCAL TAX INVOICE***');
-    add(_boldOff);
-    out.addByte(_lf);
-  }
+  // No "FISCAL TAX INVOICE" up here: it prints once, near the bottom.
   // The shop's name as big as it fits, never cut short ("Abroad Enterprises
   // Pvt Ltd" once printed as "Abroad Enterpri."): double width and height on
   // up to two lines of half the characters, whole words to a line; otherwise

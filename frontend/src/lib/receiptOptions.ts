@@ -37,7 +37,6 @@ export interface ReceiptOption {
 
 export const RECEIPT_OPTIONS: ReceiptOption[] = [
   { key: 'logo',         setting: 'receipt_show_logo',          group: 'Top of the receipt', label: 'Logo' },
-  { key: 'fiscalTitle',  setting: 'receipt_fiscal_title',       group: 'Top of the receipt', label: '"FISCAL TAX INVOICE" title', hint: 'At the top and near the bottom. Turn off if this shop isn\'t fiscalised.' },
   { key: 'address',      setting: 'receipt_show_address',       group: 'Top of the receipt', label: 'Address' },
   { key: 'cashier',      setting: 'receipt_show_cashier',       group: 'Sale details', label: 'Cashier name' },
   { key: 'customer',     setting: 'receipt_show_customer',      group: 'Sale details', label: 'Customer name' },
@@ -54,6 +53,7 @@ export const RECEIPT_OPTIONS: ReceiptOption[] = [
   { key: 'vatNumber',    setting: 'receipt_show_vat_number',    group: 'Bottom of the receipt', label: 'VAT number' },
   { key: 'tinNumber',    setting: 'receipt_show_tin_number',    group: 'Bottom of the receipt', label: 'TIN number' },
   { key: 'fiscalDevice', setting: 'receipt_show_fiscal_device', group: 'Bottom of the receipt', label: 'Fiscal device details', hint: 'Device Id, REC GN, REC 68 and Fiscal Day as typed in Settings.' },
+  { key: 'fiscalTitle',  setting: 'receipt_fiscal_title',       group: 'Bottom of the receipt', label: '"FISCAL TAX INVOICE"', hint: 'Printed once, near the bottom (never at the top). Turn off if this shop isn\'t fiscalised. A till set to the Simple or Minimal layout (Hardware › Receipt Design) leaves it off too.' },
   { key: 'footer',       setting: 'receipt_show_footer',        group: 'Bottom of the receipt', label: 'Footer message' },
 ];
 

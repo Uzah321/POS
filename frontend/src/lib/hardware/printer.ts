@@ -597,9 +597,16 @@ function shows(d: ReceiptData): ReceiptShow {
   return effectiveReceiptShow(d.show, isFiscalised(d));
 }
 
-/** The heading over the store name: Hardware > Receipt's Header Title, or the standard one. */
-function fiscalHeading(): string {
-  return loadReceiptSettings().headerTitle?.trim() || '***FISCAL TAX INVOICE***';
+/**
+ * Whether the bill says "FISCAL TAX INVOICE" — once, near the bottom, never
+ * at the top. Always on a receipt ZIMRA has fiscalised. Otherwise it needs
+ * both the shop's choice (Settings > Receipts & Invoices) and this device's
+ * Fiscal layout (Hardware > Receipt Design): Simple or Minimal leave it off,
+ * on a direct (USB / Bluetooth / RawBT) printer as in the print dialog.
+ */
+function printsFiscalTitle(d: ReceiptData): boolean {
+  if (isFiscalised(d)) return true;
+  return shows(d).fiscalTitle && loadReceiptSettings().layout === 'fiscal';
 }
 
 /**
@@ -684,7 +691,7 @@ function buildEscPosReceipt(d: ReceiptData, logo: Uint8Array | null = null, W = 
     ESC_INIT,
     ESC_ALIGN_CENTER,
     ...(logo && v.logo ? [logo, bytes(LF)] : []),
-    ...(v.fiscalTitle ? [ESC_BOLD_ON, line(cut(fiscalHeading(), W)), ESC_BOLD_OFF, bytes(LF)] : []),
+    // No "FISCAL TAX INVOICE" up here: it prints once, near the bottom.
     ...storeNameLines(d.storeName, W),
   ];
 
@@ -784,7 +791,7 @@ function buildEscPosReceipt(d: ReceiptData, logo: Uint8Array | null = null, W = 
   }
 
   parts.push(bytes(LF), ESC_ALIGN_CENTER);
-  if (v.fiscalTitle) parts.push(ESC_BOLD_ON, line('FISCAL TAX INVOICE'), ESC_BOLD_OFF);
+  if (printsFiscalTitle(d)) parts.push(ESC_BOLD_ON, line('FISCAL TAX INVOICE'), ESC_BOLD_OFF);
   if (isFiscalised(d)) {
     const qr = escPosQr(d.fiscalQrCodeUrl);
     if (qr) parts.push(qr, bytes(LF));
@@ -1549,8 +1556,6 @@ export function buildReceiptHtml(d: ReceiptData, settings?: Partial<ReceiptSetti
 <title>Receipt ${d.reference}</title>
 <style>${commonCss}</style></head><body>
 ${logoHtml}
-${v.fiscalTitle ? `<div class="center bold">${escapeHtml(s.headerTitle?.trim() || '***FISCAL TAX INVOICE***')}</div>
-<br>` : ''}
 <div class="center large">${d.storeName}</div>
 ${d.branchName && d.branchName !== d.storeName ? `<div class="center bold">${d.branchName}</div>` : ''}
 ${d.tradingName && d.tradingName !== d.storeName ? `<div class="center">T/A</div><div class="center bold">${d.tradingName}</div>` : ''}

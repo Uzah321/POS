@@ -20,6 +20,7 @@ import { loyaltyEnabled, paidWithPoints } from '../lib/loyalty';
 import { effectiveTaxRate } from '../lib/taxSettings';
 import { useServerHealth, isLocalServer } from '../hooks/useServerHealth';
 import { usePrinterReconnect } from '../hooks/usePrinterReconnect';
+import PrinterButton from '../components/hardware/PrinterButton';
 import CashNotesPad from '../components/ui/CashNotesPad';
 import OnScreenKeyboard from '../components/ui/OnScreenKeyboard';
 import NumericKeypad from '../components/ui/NumericKeypad';
@@ -752,6 +753,9 @@ export default function CashierPage() {
                 </span>
               )
             )}
+
+            {/* The cashier connects and changes this till's printers here, without a manager */}
+            <PrinterButton className="rounded-xl" />
 
             <span className={`flex items-center gap-2 rounded-xl px-3 h-11 text-xs font-semibold flex-shrink-0 ${isOnline ? 'bg-emerald-500/15 text-emerald-300' : 'bg-amber-500/15 text-amber-300'}`}>
               <span className={`w-1.5 h-1.5 rounded-full inline-block ${isOnline ? 'bg-emerald-500 animate-pulse' : 'bg-amber-500'}`}></span>

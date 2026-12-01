@@ -31,6 +31,23 @@ export function frontOfHousePath(user: LandingUser): string {
 }
 
 /**
+ * The restaurant till — the Advanced POS and Tables. Given to cashiers and
+ * waiters, ticked on Roles & Permissions for anyone else. Checked strictly:
+ * unlike every other permission, being an admin doesn't stand in for it.
+ */
+export const ADVANCED_POS = 'use_advanced_pos';
+
+export function canUseAdvancedPos(user: LandingUser | null | undefined): boolean {
+  return (user?.permissions ?? []).includes(ADVANCED_POS);
+}
+
+/** Whether this user can work Front of House: sell, on a till their role opens. */
+export function canFrontOfHouse(user: LandingUser): boolean {
+  const sells = (user.roles ?? []).includes('admin') || (user.permissions ?? []).includes('create_sales');
+  return sells && (frontOfHousePath(user) === '/cashier' || canUseAdvancedPos(user));
+}
+
+/**
  * Where a user lands after signing in:
  * - cashiers and waiters (front of house only) go straight to their till;
  * - staff who can both take orders and manage the business (admin, manager)
@@ -43,7 +60,7 @@ export function landingPath(user: LandingUser): string {
   const can = (perm: string) => isAdmin || (user.permissions ?? []).includes(perm);
 
   if (roles.includes('cashier') || roles.includes('waiter')) return frontOfHousePath(user);
-  const front = can('create_sales');
+  const front = canFrontOfHouse(user);
   const back = can('view_dashboard');
   if (front && back) return '/start';
   if (front) return frontOfHousePath(user);

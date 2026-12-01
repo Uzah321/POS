@@ -112,10 +112,12 @@ export default function App() {
           <Route element={<ProtectedRoute />}>
             {/* Front of House / Back of House choice right after sign-in */}
             <Route path="/start" element={<StartPage />} />
-            <Route path="/pos" element={<LayoutWrapper><ShopGuard shop="restaurant"><POSPage /></ShopGuard></LayoutWrapper>} />
+            {/* The restaurant till: cashiers and waiters (use_advanced_pos, checked strictly — ticked per role on Roles & Permissions) */}
+            <Route path="/pos" element={<LayoutWrapper><ShopGuard shop="restaurant"><RequirePermission perm="use_advanced_pos" strict><POSPage /></RequirePermission></ShopGuard></LayoutWrapper>} />
             <Route path="/cashier" element={<LayoutWrapper><ShopGuard shop="supermarket"><CashierPage /></ShopGuard></LayoutWrapper>} />
             {/* Front of house like the POS — cashiers seat sit-in orders here, so it's outside StaffOnlyRoute */}
-            <Route path="/tables" element={<RequirePermission perm="create_sales"><LayoutWrapper><TablesPage /></LayoutWrapper></RequirePermission>} />
+            {/* Tables opens each table's order on the Advanced POS, so it goes with it */}
+            <Route path="/tables" element={<LayoutWrapper><RequirePermission perm="use_advanced_pos" strict><TablesPage /></RequirePermission></LayoutWrapper>} />
             <Route element={<StaffOnlyRoute />}>
               <Route path="/ecocash" element={<LayoutWrapper><EcocashPage /></LayoutWrapper>} />
               <Route path="/shift-end" element={<LayoutWrapper><ShiftEndPage /></LayoutWrapper>} />

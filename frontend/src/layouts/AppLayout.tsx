@@ -24,11 +24,13 @@ import LicenseBanner from '../components/LicenseBanner';
 import NotificationBell from '../components/ui/NotificationBell';
 import { TopbarSlotContext } from './TopbarSlot';
 import { effectiveShop } from '../lib/shops';
+import { ADVANCED_POS } from '../lib/landing';
 import toast from 'react-hot-toast';
 import BrandLogo from '../components/BrandLogo';
 import { loyaltyEnabled } from '../lib/loyalty';
 
-type NavItem = { to: string; label: string; icon: React.ElementType; perm: string; external?: boolean };
+// strict: shown only with the permission itself — being an admin doesn't stand in for it (the restaurant till).
+type NavItem = { to: string; label: string; icon: React.ElementType; perm: string; external?: boolean; strict?: boolean };
 type NavGroup = { id: string; label: string; icon: React.ElementType; items: NavItem[] };
 
 export default function AppLayout({ children }: { children: React.ReactNode }) {
@@ -78,8 +80,9 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
   const topItems: NavItem[] = [
     { to: '/', label: 'Dashboard', icon: LayoutDashboard, perm: 'view_dashboard' },
     // Restaurant → Advanced POS only. Supermarket → Cashier Register only. Neither when unset.
-    ...(isRestaurant  ? [{ to: '/pos',     label: 'Advanced POS',      icon: ShoppingCart, perm: 'create_sales' }] : []),
-    ...(isRestaurant  ? [{ to: '/tables',  label: 'Tables',            icon: UtensilsCrossed, perm: 'create_sales' }] : []),
+    // The restaurant till is for cashiers and waiters: Advanced POS ticked on Roles & Permissions, admins included.
+    ...(isRestaurant  ? [{ to: '/pos',     label: 'Advanced POS',      icon: ShoppingCart, perm: ADVANCED_POS, strict: true }] : []),
+    ...(isRestaurant  ? [{ to: '/tables',  label: 'Tables',            icon: UtensilsCrossed, perm: ADVANCED_POS, strict: true }] : []),
     ...(isSupermarket ? [{ to: '/cashier', label: 'Cashier Register',  icon: Monitor,      perm: 'create_sales' }] : []),
     { to: '/ecocash',   label: 'EcoCash',    icon: Smartphone, perm: 'create_sales' },
     { to: '/shift-end', label: 'Cashup',      icon: Banknote,  perm: 'create_sales' },
@@ -322,16 +325,16 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
   const tillPath = isRestaurant ? '/pos' : isSupermarket ? '/cashier' : null;
   const shortcutDestinations: ShortcutDestination[] = ([
     { key: '1', to: '/',          label: 'Dashboard',     perm: 'view_dashboard' },
-    ...(tillPath ? [{ key: '2', to: tillPath, label: isRestaurant ? 'Advanced POS' : 'Cashier Register', perm: 'create_sales', till: true }] : []),
-    ...(isRestaurant ? [{ key: '3', to: '/tables', label: 'Tables', perm: 'create_sales', till: true }] : []),
+    ...(tillPath ? [{ key: '2', to: tillPath, label: isRestaurant ? 'Advanced POS' : 'Cashier Register', perm: isRestaurant ? ADVANCED_POS : 'create_sales', till: true, strict: isRestaurant }] : []),
+    ...(isRestaurant ? [{ key: '3', to: '/tables', label: 'Tables', perm: ADVANCED_POS, till: true, strict: true }] : []),
     { key: '4', to: '/sales',     label: 'Sales History', perm: 'view_sales' },
     { key: '5', to: '/products',  label: 'Products',      perm: 'view_products' },
     { key: '6', to: '/inventory', label: 'Stock Levels',  perm: 'view_inventory' },
     { key: '7', to: '/customers', label: 'Customers',     perm: 'view_customers' },
     { key: '8', to: '/reports',   label: 'Reports',       perm: 'view_reports' },
     { key: '9', to: '/shift-end', label: 'Cashup',        perm: 'create_sales', till: true },
-  ] as Array<ShortcutDestination & { perm: string; till?: boolean }>)
-    .filter(d => (d.till ? (hasPermission(d.perm) || hasRole('admin')) : canSee(d.perm)))
+  ] as Array<ShortcutDestination & { perm: string; till?: boolean; strict?: boolean }>)
+    .filter(d => (d.strict ? hasPermission(d.perm) : d.till ? (hasPermission(d.perm) || hasRole('admin')) : canSee(d.perm)))
     .map(({ key, to, label }) => ({ key, to, label }));
   const shortcutsButton = (
     <button
@@ -405,6 +408,7 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
         {/* Top flat items */}
         {topItems
           .filter(item => {
+            if (item.strict) return hasPermission(item.perm);
             if (isCashier) return ['/cashier', '/pos', '/tables', '/ecocash', '/shift-end'].includes(item.to);
             return hasPermission(item.perm) || user?.roles?.includes('admin');
           })

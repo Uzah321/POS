@@ -44,7 +44,11 @@ const MODES: Array<{ mode: Exclude<PrinterMode, 'none'>; title: string; help: st
   { mode: 'rawbt', title: 'Built-in Printer (Android POS handheld)', help: "Prints tickets on this handheld's own printer through the RawBT app, no dialog — set RawBT up as on the Receipt Printer tab" },
 ];
 
-export default function KitchenPrinterSettings({ usbReconnected }: { usbReconnected: boolean }) {
+/**
+ * `manageStations` off (the till's Printers window): only this device's
+ * printers — kitchen stations are the shop's, edited on Hardware by a manager.
+ */
+export default function KitchenPrinterSettings({ usbReconnected, manageStations = true }: { usbReconnected: boolean; manageStations?: boolean }) {
   const hw = useHardwareStore();
   const { user } = useAuthStore();
   const choosePrintersAvailable = canChoosePrinters();
@@ -135,8 +139,10 @@ export default function KitchenPrinterSettings({ usbReconnected }: { usbReconnec
         </label>
       </Card>
 
-      <KitchenStationsCard stations={stations} isLoading={stationsLoading} loadError={stationsFailed && stations.length === 0}
-        onRetry={() => void refetchStations()} />
+      {manageStations && (
+        <KitchenStationsCard stations={stations} isLoading={stationsLoading} loadError={stationsFailed && stations.length === 0}
+          onRetry={() => void refetchStations()} />
+      )}
 
       {hw.kitchenPrinterEnabled && (
         <>

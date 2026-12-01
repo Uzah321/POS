@@ -11,7 +11,7 @@ import toast from 'react-hot-toast';
 import {
   Eye, EyeOff, Loader2, WifiOff, User, Lock, LogIn, Store, BarChart3, Settings,
 } from 'lucide-react';
-import { frontOfHousePath, setChosenDestination } from '../lib/landing';
+import { canFrontOfHouse, frontOfHousePath, setChosenDestination } from '../lib/landing';
 import AddToDevice from '../components/AddToDevice';
 import BrandLogo from '../components/BrandLogo';
 
@@ -66,7 +66,8 @@ export default function LoginPage() {
       const isAdmin = user.roles?.includes('admin');
       const can = (perm: string) => isAdmin || (user.permissions ?? []).includes(perm);
       const tillOnly = user.roles?.includes('cashier') || user.roles?.includes('waiter');
-      const canFront = can('create_sales');
+      // Selling, on a till their role opens (the restaurant till needs Advanced POS ticked, even for an admin).
+      const canFront = canFrontOfHouse(user);
       const canBack = can('view_dashboard') && !tillOnly;
       let destination = side === 'front' ? frontOfHousePath(user) : '/';
       if (side === 'front' && !canFront) {

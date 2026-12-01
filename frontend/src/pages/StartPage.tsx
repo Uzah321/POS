@@ -2,7 +2,7 @@ import { useNavigate } from 'react-router-dom';
 import { ShoppingCart, LayoutDashboard, LogOut } from 'lucide-react';
 import { useAuthStore } from '../stores/authStore';
 import { authApi } from '../api';
-import { frontOfHousePath } from '../lib/landing';
+import { canFrontOfHouse, frontOfHousePath } from '../lib/landing';
 
 // Shown right after sign-in to staff who work both sides (admin, manager):
 // Front of House is the till where orders are punched; Back of House is the
@@ -12,13 +12,14 @@ export default function StartPage() {
   const { user, clearAuth } = useAuthStore();
 
   const choices = [
-    {
+    // Only for those whose role opens the till (Advanced POS is ticked per role).
+    ...(user && canFrontOfHouse(user) ? [{
       title: 'Front of House',
       description: 'Advanced POS — punch orders, tables and tabs',
       icon: ShoppingCart,
-      to: user ? frontOfHousePath(user) : '/pos',
+      to: frontOfHousePath(user),
       accent: 'bg-blue-600',
-    },
+    }] : []),
     {
       title: 'Back of House',
       description: 'Dashboard, products, stock, reports and settings',

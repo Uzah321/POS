@@ -14,6 +14,7 @@ import { buildReceiptDataFromSale, printReceipt, printKitchenTicket, resolveRece
 import { useKitchenStations } from '../hooks/useKitchenStations';
 import { companyLogo } from '../lib/companyLogo';
 import { usePrinterReconnect } from '../hooks/usePrinterReconnect';
+import PrinterButton from '../components/hardware/PrinterButton';
 import { broadcastCart } from '../lib/hardware/customerDisplay';
 import LoyaltyCheckoutPanel, { type LoyaltyRedeem } from '../components/pos/LoyaltyCheckoutPanel';
 import { loyaltyEnabled, paidWithPoints } from '../lib/loyalty';
@@ -1395,6 +1396,8 @@ export default function POSPage() {
   const heldCount = cart.heldOrders.length;
   const topbarControls = (
     <>
+      {/* The cashier connects and changes this till's printers here, without a manager */}
+      <PrinterButton />
       {/* Phones reach held orders from Functions, so the bar keeps room for the rest */}
       <button
         type="button"

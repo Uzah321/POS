@@ -328,7 +328,8 @@ class FactoryReset extends Command
 
         $role = Role::firstOrCreate(['name' => 'admin', 'guard_name' => 'web']);
         if ($role->wasRecentlyCreated) {
-            $role->syncPermissions(Permission::all());
+            // Everything but the till (use_advanced_pos), which is for cashiers and waiters.
+            $role->syncPermissions(Permission::where('name', '!=', 'use_advanced_pos')->get());
         }
         User::create([
             'name' => $name ?: 'Administrator', 'username' => $username, 'email' => $email,

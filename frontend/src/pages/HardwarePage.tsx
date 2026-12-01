@@ -8,16 +8,12 @@ import { Link } from 'react-router-dom';
 import {
   Printer, ScanBarcode, DollarSign, Monitor, Scale, Tag, CreditCard, Touchpad,
   Wifi, WifiOff, CheckCircle, AlertTriangle, Settings2, Usb, Globe, ChevronRight, ChefHat,
-  Bluetooth, Cable, Plus, Trash2, Pencil, X, Loader2, Smartphone
+  Plus, Trash2, Pencil, X, Loader2
 } from 'lucide-react';
-import {
-  connectUsbPrinter, disconnectUsbPrinter, connectBluetoothPrinter, disconnectBluetoothPrinter,
-  printLabel, printReceipt, openCashDrawer, drawerProblem, resolveReceiptPrintMode, canChoosePrinters, isSystemPrintAvailable,
-  isPrinterConnected, companyDetails,
-} from '../lib/hardware/printer';
+import { printLabel, openCashDrawer, drawerProblem, companyDetails } from '../lib/hardware/printer';
 import KitchenPrinterSettings from '../components/hardware/KitchenPrinterSettings';
+import ReceiptPrinterSettings from '../components/hardware/ReceiptPrinterSettings';
 import CoreBridgeCard from '../components/hardware/CoreBridgeCard';
-import PrinterPicker from '../components/hardware/PrinterPicker';
 import { usePrinterReconnect } from '../hooks/usePrinterReconnect';
 import {
   openCustomerDisplay, closeCustomerDisplay, broadcastCart
@@ -30,7 +26,6 @@ import {
   type ScaleDevice,
 } from '../lib/hardware/scale';
 import { simulateCardPayment } from '../lib/hardware/cardMachine';
-import { useAuthStore } from '../stores/authStore';
 import { useCurrencyStore } from '../stores/currencyStore';
 import toast from 'react-hot-toast';
 import {
@@ -463,7 +458,6 @@ function PoleDisplayCard() {
 // ---------------------------------------------------------------------------
 export default function HardwarePage() {
   const hw = useHardwareStore();
-  const { user } = useAuthStore();
   const { activeCurrency } = useCurrencyStore();
   const [tab, setTab] = useState('printer');
 
@@ -492,96 +486,14 @@ export default function HardwarePage() {
   const previewShow = effectiveReceiptShow(previewCompany.show, false);
   const previewName = previewCompany.storeName ?? 'My Store';
 
-  // USB printer connection state — reopened automatically if it was connected before
+  // USB / Bluetooth printers saved on this device, reopened after a reload (the Receipt and Kitchen Printer tabs show them)
   const reconnected = usePrinterReconnect();
-  const [usbConnected, setUsbConnected] = useState(() => isPrinterConnected('receipt', 'webusb'));
-  useEffect(() => { if (reconnected.receipt) setUsbConnected(true); }, [reconnected.receipt]);
-
-  // Bluetooth printer connection state
-  const [bleConnected, setBleConnected] = useState(() => isPrinterConnected('receipt', 'webbluetooth'));
-
-  // Choosing printers from the ones Windows has installed: the desktop app
-  // lists them itself, a browser through the Core Bridge.
-  const choosePrintersAvailable = canChoosePrinters();
 
   const currency = activeCurrency?.symbol ?? '$';
-
-  useEffect(() => {
-    if (hw.printerMode === 'none') {
-      hw.update({ printerMode: 'browser' });
-    }
-  }, [hw]);
 
   // ----------------------------------------------------------
   // Handlers
   // ----------------------------------------------------------
-  const handleConnectUsb = async () => {
-    try {
-      const info = await connectUsbPrinter();
-      hw.update({ printerMode: 'webusb', printerName: info.name, printerVendorId: info.vendorId, printerProductId: info.productId });
-      setUsbConnected(true);
-      toast.success(`Connected: ${info.name}`);
-    } catch (e: any) {
-      toast.error(e.message ?? 'Could not connect printer');
-    }
-  };
-
-  const handleDisconnectUsb = async () => {
-    await disconnectUsbPrinter();
-    setUsbConnected(false);
-    hw.update({ printerMode: 'browser', printerName: '' });
-    toast.success('Printer disconnected');
-  };
-
-  const handleConnectBluetooth = async () => {
-    try {
-      const info = await connectBluetoothPrinter();
-      hw.update({ printerMode: 'webbluetooth', printerName: info.name, printerBluetoothId: info.id });
-      setBleConnected(true);
-      toast.success(`Connected: ${info.name}`);
-    } catch (e: any) {
-      toast.error(e.message ?? 'Could not connect Bluetooth printer');
-    }
-  };
-
-  const handleDisconnectBluetooth = async () => {
-    await disconnectBluetoothPrinter();
-    setBleConnected(false);
-    hw.update({ printerMode: 'browser', printerName: '', printerBluetoothId: null });
-    toast.success('Printer disconnected');
-  };
-
-  const handleTestPrint = () => {
-    // The business details saved in Settings, as a real bill prints them.
-    const { storeName, ...company } = companyDetails(storeSettings);
-    // A restaurant's bills carry the order number large at the top — so does its test.
-    const restaurant = (user?.business_type ?? storeSettings?.business_type) === 'restaurant';
-    void printReceipt({
-      ...company,
-      ...(restaurant ? { restaurant, orderNum: '1' } : {}),
-      storeName: storeName ?? 'Core',
-      reference: 'TEST-001',
-      cashier: user?.name ?? 'Cashier',
-      date: new Date().toLocaleString(),
-      items: [
-        { name: 'Test Item A', qty: 2, price: 10.00, total: 20.00 },
-        { name: 'Test Item B', qty: 1, price: 15.50, total: 15.50 },
-      ],
-      subtotal: 35.50,
-      tax: 4.97,
-      discount: 0,
-      total: 40.47,
-      paymentMethod: 'cash',
-      amountTendered: 50,
-      change: 9.53,
-      currency,
-      logo,
-      footer: '*** TEST RECEIPT — NOT A VALID RECEIPT ***',
-    }, resolveReceiptPrintMode(hw.printerMode), hw.receiptPrinters).catch((error: any) => {
-      toast.error(error?.message ?? 'Could not print test receipt');
-    });
-  };
-
   const handleTestDrawer = async () => {
     try {
       await openCashDrawer();
@@ -641,122 +553,7 @@ export default function HardwarePage() {
       // ---- Receipt Printer -----------------------------------
       case 'printer': return (
         <div className="space-y-4">
-          <Card title="Printer Mode">
-            <div className="space-y-2">
-              <label className={`flex items-center gap-3 p-3 rounded-md border border-gray-100 hover:bg-gray-50 ${choosePrintersAvailable ? 'cursor-pointer' : 'opacity-50 cursor-not-allowed'}`}>
-                <input type="radio" name="printerMode" value="system" checked={hw.printerMode === 'system'}
-                  disabled={!choosePrintersAvailable}
-                  onChange={() => hw.update({ printerMode: 'system' })} className="accent-blue-600" />
-                <div>
-                  <p className="text-sm font-medium text-gray-900">Choose Printers (recommended)</p>
-                  <p className="text-xs text-gray-500">
-                    {!choosePrintersAvailable
-                      ? "This browser can't reach printers — use Chrome or Edge, or the Core desktop app"
-                      : isSystemPrintAvailable()
-                        ? "Tick one or more of this computer's printers, once — every bill then prints on each of them silently, with no dialog and nothing for the cashier to select"
-                        : "Tick one or more of this computer's printers, once — every bill then prints on each of them silently, through QZ Tray (or the Core Bridge) on this computer"}
-                  </p>
-                </div>
-              </label>
-              <label className="flex items-center gap-3 p-3 rounded-md border border-gray-100 hover:bg-gray-50 cursor-pointer">
-                <input type="radio" name="printerMode" value="rawbt" checked={hw.printerMode === 'rawbt'}
-                  onChange={() => hw.update({ printerMode: 'rawbt' })} className="accent-blue-600" />
-                <div>
-                  <p className="text-sm font-medium text-gray-900">Built-in Printer (Android POS handheld)</p>
-                  <p className="text-xs text-gray-500">For a handheld with its own receipt printer: every bill prints on it straight away, with no dialog, through the free RawBT app</p>
-                </div>
-              </label>
-              {(['browser', 'webusb', 'webbluetooth'] as const).map((mode) => (
-                <label key={mode} className="flex items-center gap-3 p-3 rounded-md border border-gray-100 hover:bg-gray-50 cursor-pointer">
-                  <input type="radio" name="printerMode" value={mode} checked={hw.printerMode === mode}
-                    onChange={() => hw.update({ printerMode: mode })} className="accent-blue-600" />
-                  <div>
-                    <p className="text-sm font-medium text-gray-900">
-                      {mode === 'browser' ? 'System Print Dialog' : mode === 'webusb' ? 'Direct USB / ESC-POS' : 'Direct Bluetooth / ESC-POS'}
-                    </p>
-                    <p className="text-xs text-gray-500">
-                      {mode === 'browser'
-                        ? 'Opens the Windows print dialog on every sale — the cashier must pick a printer and click Print each time'
-                        : mode === 'webusb'
-                          ? 'Prints instantly without a dialog (Chrome/Edge only, requires USB thermal printer)'
-                          : 'Prints instantly without a dialog, straight from this browser tab (Chrome/Edge only, requires a Bluetooth LE thermal printer)'}
-                    </p>
-                  </div>
-                </label>
-              ))}
-            </div>
-          </Card>
-
-          {hw.printerMode === 'system' && (
-            <Card title="Bill Printers">
-              <PrinterPicker role="receipt" chosen={hw.receiptPrinters} onChange={(receiptPrinters) => hw.update({ receiptPrinters })}
-                otherRole={hw.kitchenPrinterEnabled && hw.kitchenPrinterMode === 'system' ? hw.kitchenPrinters : []} />
-              <div className="mt-4 pt-4 border-t border-gray-100 space-y-1.5 text-xs text-gray-500">
-                <div className="flex gap-2 items-start"><Cable size={13} className="mt-0.5 flex-shrink-0" /><p>USB thermal printers: plug in, install its Windows driver once, then Refresh list.</p></div>
-                <div className="flex gap-2 items-start"><Bluetooth size={13} className="mt-0.5 flex-shrink-0" /><p>Bluetooth printers: pair it in Windows Bluetooth settings first (it'll show up as an installed printer), then Refresh list.</p></div>
-                <div className="flex gap-2 items-start"><Wifi size={13} className="mt-0.5 flex-shrink-0" /><p>Network printers (e.g. one in the kitchen): add it in Windows Settings → Printers &amp; scanners, then Refresh list.</p></div>
-              </div>
-            </Card>
-          )}
-
-          {hw.printerMode === 'browser' && (
-            <Card title="Bluetooth Printer Setup">
-              <div className="space-y-2 text-sm text-gray-600">
-                <p>Pair the thermal printer in Windows Bluetooth settings first, then choose that printer in the print dialog when you print a test receipt or complete a sale.</p>
-                <p className="text-xs text-gray-400">This is the most reliable path for Bluetooth receipt printers because the browser prints through the operating system printer list.</p>
-              </div>
-            </Card>
-          )}
-
-          {hw.printerMode === 'rawbt' && (
-            <Card title="Built-in Printer Setup (once on this device)">
-              <ol className="space-y-2 text-sm text-gray-600 list-decimal pl-5">
-                <li>Install <b>RawBT</b> from the Play Store (search &quot;RawBT&quot;). Android browsers can&apos;t reach a built-in printer themselves; RawBT prints for Core.</li>
-                <li>Open RawBT, choose this device&apos;s built-in printer as its printer (on many handhelds it&apos;s listed as a Bluetooth printer, often called InnerPrinter), set the paper to 58 mm, and print RawBT&apos;s own test page.</li>
-                <li>Come back here and tap <b>Print Test Receipt</b> below.</li>
-              </ol>
-              <div className="flex gap-2 items-start mt-3 text-xs text-gray-500">
-                <Smartphone size={13} className="mt-0.5 flex-shrink-0" />
-                <p>RawBT may show for a moment while it prints, then Core comes back. If a receipt ever doesn&apos;t go to the printer, a <b>Print</b> button appears on screen — one tap sends it.</p>
-              </div>
-            </Card>
-          )}
-
-          {hw.printerMode === 'webusb' && (
-            <Card title="USB Printer">
-              <div className="flex items-center gap-3 flex-wrap">
-                <Status ok={usbConnected} label={usbConnected ? (hw.printerName || 'Connected') : 'Not connected'} />
-                {!usbConnected
-                  ? <button onClick={handleConnectUsb} className="flex items-center gap-2 px-4 py-2 bg-blue-600 text-white text-sm rounded-lg hover:bg-blue-700"><Usb size={14} />Connect Printer</button>
-                  : <button onClick={handleDisconnectUsb} className="px-4 py-2 bg-red-100 text-red-700 text-sm rounded-lg hover:bg-red-200">Disconnect</button>}
-              </div>
-              <p className="text-xs text-gray-400 mt-3">Plug in your thermal printer, then click Connect. Chrome/Edge will show a USB device picker.</p>
-            </Card>
-          )}
-
-          {hw.printerMode === 'webbluetooth' && (
-            <Card title="Bluetooth Printer">
-              <div className="flex items-center gap-3 flex-wrap">
-                <Status ok={bleConnected} label={bleConnected ? (hw.printerName || 'Connected') : 'Not connected'} />
-                {!bleConnected
-                  ? <button onClick={handleConnectBluetooth} className="flex items-center gap-2 px-4 py-2 bg-blue-600 text-white text-sm rounded-lg hover:bg-blue-700"><Bluetooth size={14} />Connect Printer</button>
-                  : <button onClick={handleDisconnectBluetooth} className="px-4 py-2 bg-red-100 text-red-700 text-sm rounded-lg hover:bg-red-200">Disconnect</button>}
-              </div>
-              <p className="text-xs text-gray-400 mt-3">Pair the printer in Windows Bluetooth settings first, then click Connect — Chrome/Edge will show a Bluetooth device picker.</p>
-              <p className="text-xs text-gray-400 mt-1">Covers the common ESC/POS Bluetooth LE printer profile. A handful of vendor-proprietary printers aren't compatible — use System Print Dialog for those instead.</p>
-              <p className="text-xs text-amber-600 mt-2">Reconnect after closing this tab or restarting the browser — Bluetooth pairing here isn't remembered across sessions.</p>
-            </Card>
-          )}
-
-          <Card title="Settings">
-            <p className="text-sm text-gray-600">Every completed order triggers a receipt print. Use the mode above to choose the bill printers, a handheld&apos;s built-in printer, the system dialog, or direct USB / Bluetooth printing. The test receipt prints on every ticked printer.</p>
-          </Card>
-
-          <Card title="Test">
-            <button onClick={handleTestPrint} className="flex items-center gap-2 px-4 py-2 bg-gray-900 text-white text-sm rounded-lg hover:bg-gray-800">
-              <Printer size={14} />Print Test Receipt
-            </button>
-          </Card>
+          <ReceiptPrinterSettings usbReconnected={reconnected.receipt} />
 
           {/* ── Receipt Design ─────────────────────────────────── */}
           <div className="pt-2">

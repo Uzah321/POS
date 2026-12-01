@@ -50,21 +50,25 @@ class DatabaseSeeder extends Seeder
             'manage_balance_sheet',
             // Changing cash between a currency and USD, and approving / reopening cash-ups.
             'convert_currency', 'approve_cash_ups',
+            // The restaurant till (Advanced POS and Tables): cashiers and waiters.
+            // Checked strictly — an admin needs it ticked too.
+            'use_advanced_pos',
         ];
 
         foreach ($permissions as $perm) {
             Permission::firstOrCreate(['name' => $perm, 'guard_name' => 'web']);
         }
 
-        Role::findByName('admin')->syncPermissions(Permission::all());
+        // Everything but the till, which is for the staff who punch orders.
+        Role::findByName('admin')->syncPermissions(Permission::where('name', '!=', 'use_advanced_pos')->get());
         // Store manager: no stocktake, no reports, no financial reports, no
         // finance (Cashflow/Salaries/Rentals/EcoCash/Expenses/Commissions) —
         // keeps manage_day_end so they can still close the day from the POS.
         Role::findByName('manager')->syncPermissions(['view_dashboard','view_sales','create_sales','void_sales','process_refunds','view_products','manage_products','view_inventory','manage_inventory','adjust_stock','transfer_stock','view_suppliers','view_purchase_orders','manage_purchase_orders','approve_purchase_orders','receive_goods','view_customers','manage_customers','manage_day_end','manage_tables','apply_discounts','view_loyalty','redeem_loyalty','convert_currency','approve_cash_ups']);
-        Role::findByName('cashier')->syncPermissions(['create_sales', 'void_sales', 'manage_tables', 'redeem_loyalty']);
+        Role::findByName('cashier')->syncPermissions(['create_sales', 'void_sales', 'manage_tables', 'redeem_loyalty', 'use_advanced_pos']);
         Role::findByName('storekeeper')->syncPermissions(['view_dashboard','view_inventory','manage_inventory','adjust_stock','transfer_stock','view_products','manage_products','view_purchase_orders','receive_goods','manage_stocktake']);
         Role::findByName('accountant')->syncPermissions(['view_dashboard','view_sales','view_reports','view_financial_reports','view_expenses','manage_expenses','approve_expenses','manage_day_end','manage_balance_sheet']);
-        Role::findByName('waiter')->syncPermissions(['create_sales']);
+        Role::findByName('waiter')->syncPermissions(['create_sales', 'use_advanced_pos']);
 
         // Main branch
         $branch = Branch::firstOrCreate(['code' => 'MAIN'], ['name'=>'Main Branch','code'=>'MAIN','address'=>'123 Main Street','city'=>'Johannesburg','phone'=>'+27 11 000 0000','email'=>'main@corepos.local','currency'=>'USD','is_main'=>true,'is_active'=>true]);

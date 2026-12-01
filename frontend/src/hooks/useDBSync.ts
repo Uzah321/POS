@@ -28,31 +28,36 @@ export function useDBSync() {
   const branchId = useAuthStore(s => s.user?.branch?.id);
 
   const refreshCache = useCallback(async () => {
-    try {
-      const [products, customers, usersResp, suppliers, branches] = await Promise.all([
-        // Every product, so the offline copy can still find all of them.
-        fetchAllProducts({ is_active: 1 }),
-        customersApi.list({ per_page: 500 }).then(r => r.data?.data?.data ?? []),
-        usersApi.list({ per_page: 500 }).then(r => r.data?.data?.data ?? r.data?.data ?? []),
-        suppliersApi.list({ per_page: 500 }).then(r => r.data?.data?.data ?? r.data?.data ?? []),
-        branchesApi.list().then(r => r.data?.data?.data ?? r.data?.data ?? []),
-      ]);
+    // Each list on its own, and only those this user may read: a cashier
+    // can't list users or branches, and those two refusals used to fail the
+    // lot, so a cashier's till never kept products or customers offline.
+    // A list that can't be fetched keeps its previous offline copy.
+    const { hasPermission, hasRole } = useAuthStore.getState();
+    const may = (perm: string) => hasRole('admin') || hasPermission(perm);
+    const settle = <T>(p: Promise<T>): Promise<T | null> => p.then((rows) => rows, () => null);
+    const skip = Promise.resolve(null);
 
+    const [products, customers, usersResp, suppliers, branches] = await Promise.all([
+      // Every product, so the offline copy can still find all of them.
+      settle(fetchAllProducts({ is_active: 1 })),
+      settle(customersApi.list({ per_page: 500 }).then(r => r.data?.data?.data ?? [])),
+      may('manage_users') ? settle(usersApi.list({ per_page: 500 }).then(r => r.data?.data?.data ?? r.data?.data ?? [])) : skip,
+      settle(suppliersApi.list({ per_page: 500 }).then(r => r.data?.data?.data ?? r.data?.data ?? [])),
+      may('manage_settings') ? settle(branchesApi.list().then(r => r.data?.data?.data ?? r.data?.data ?? [])) : skip,
+    ]);
+    if (!products && !customers && !usersResp && !suppliers && !branches) return; // server not ready yet
+
+    try {
       await db.transaction('rw', [db.products, db.customers, db.users, db.suppliers, db.branches, db.syncMeta], async () => {
-        await db.products.clear();
-        await db.products.bulkPut(products);
-        await db.customers.clear();
-        await db.customers.bulkPut(customers);
-        await db.users.clear();
-        await db.users.bulkPut(usersResp);
-        await db.suppliers.clear();
-        await db.suppliers.bulkPut(suppliers);
-        await db.branches.clear();
-        await db.branches.bulkPut(branches);
+        if (products) { await db.products.clear(); await db.products.bulkPut(products); }
+        if (customers) { await db.customers.clear(); await db.customers.bulkPut(customers); }
+        if (usersResp) { await db.users.clear(); await db.users.bulkPut(usersResp); }
+        if (suppliers) { await db.suppliers.clear(); await db.suppliers.bulkPut(suppliers); }
+        if (branches) { await db.branches.clear(); await db.branches.bulkPut(branches); }
         await db.syncMeta.put({ key: 'last_sync', synced_at: Date.now() });
       });
     } catch {
-      // Server not yet ready — IndexedDB retains previous data, POS continues working
+      // IndexedDB unavailable or full — the previous offline copy stays; the POS carries on online.
     }
   }, []);
 

@@ -315,7 +315,9 @@ class IngredientController extends BaseApiController
         return $this->paginated(
             $ingredient->stockAdjustments()
                 ->with(['warehouse:id,name', 'user:id,name'])
+                // Newest first; entries made in the same second (a production run's lines) by the order they were made.
                 ->latest()
+                ->latest('id')
                 ->paginate(20)
         );
     }

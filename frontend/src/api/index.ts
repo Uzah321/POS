@@ -24,6 +24,13 @@ export const productsApi = {
   dismissBulkFlag: (id: number) => api.post(`/products/${id}/dismiss-bulk-flag`),
 };
 
+/** Production runs: a batch of a product made from ingredients (and raw materials kept as products). */
+export const productionApi = {
+  /** The product's recipe, and what each ingredient (recipe + `ingredient_ids`) has in stock at the warehouse. */
+  plan: (params: { product_id: number; warehouse_id: number; ingredient_ids?: number[] }) => api.get('/production/plan', { params }),
+  record: (data: object) => api.post('/production', data),
+};
+
 export const ingredientsApi = {
   list: (params?: object) => api.get('/ingredients', { params }),
   get: (id: number) => api.get(`/ingredients/${id}`),

@@ -149,9 +149,10 @@ export default function BarcodeLabelsPage() {
     style.id = 'barcode-print-style';
     style.textContent = `
       @media print {
-        body > * { visibility: hidden !important; }
-        #barcode-print-portal { visibility: visible !important; position: fixed !important; inset: 0 !important; padding: 5mm !important; background: white !important; z-index: 99999 !important; }
-        #barcode-print-portal * { visibility: visible !important; }
+        /* Only the labels print. The portal is display:none on screen, so it has to be
+           shown here (hiding the rest by visibility alone printed a blank page). */
+        body > *:not(#barcode-print-portal) { display: none !important; }
+        #barcode-print-portal { display: flex !important; padding: 5mm !important; background: white !important; }
       }
     `;
     if (!document.getElementById('barcode-print-style')) {

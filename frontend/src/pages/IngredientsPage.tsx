@@ -426,9 +426,16 @@ function IngredientModal({ ingredient, onClose }: { ingredient?: any; onClose: (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
       <div className="bg-white rounded-lg w-full max-w-lg shadow-2xl max-h-[90vh] overflow-y-auto">
         <div className="flex items-center justify-between p-6 pb-0">
-          <h2 className="text-lg font-bold text-gray-900">{ingredient ? 'Edit Ingredient' : 'Create New Ingredient'}</h2>
-          <button type="button" onClick={onClose} className="text-gray-400 hover:text-gray-600 hover:bg-gray-100 rounded-lg p-1"><X size={18} /></button>
+          <h2 className="text-lg font-bold text-gray-900">{ingredient ? 'Edit Ingredient' : saved ? `${saved.name}` : 'Create New Ingredient'}</h2>
+          <button type="button" onClick={onClose} aria-label="Close" className="text-gray-400 hover:text-gray-600 hover:bg-gray-100 rounded-lg p-1"><X size={18} /></button>
         </div>
+        {/* Just created: say so, since the window stays open on Vendors (optional). */}
+        {!ingredient && saved && (
+          <div className="mx-6 mt-3 flex items-center justify-between gap-3 rounded-md border border-emerald-200 bg-emerald-50 px-3 py-2 text-sm text-emerald-800">
+            <span>✓ <b>{saved.name}</b> is saved. Add its suppliers or reorder levels below if you like — or you're done.</span>
+            <button type="button" onClick={onClose} className="flex-shrink-0 rounded-md bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700">Done</button>
+          </div>
+        )}
         <div className="flex gap-1 px-6 pt-4 border-b border-gray-100">
           {tabs.map(t => (
             <button
@@ -471,7 +478,11 @@ function StockAdjustModal({ ingredient, mode, onClose }: { ingredient: any; mode
     queryFn: () => warehousesApi.list().then(r => r.data?.data ?? []),
     staleTime: 60000,
   });
-  const [warehouseId, setWarehouseId] = useState('');
+  const [chosenWarehouse, setWarehouseId] = useState('');
+  // A shop with one warehouse has nothing to choose: it's that one.
+  const warehouseList = (warehouses ?? []) as { id: number }[];
+  const onlyWarehouse = warehouseList.length === 1 ? String(warehouseList[0].id) : '';
+  const warehouseId = chosenWarehouse || onlyWarehouse;
   const [quantity, setQuantity] = useState('');
   const [reason, setReason] = useState('');
   const [customReason, setCustomReason] = useState('');
@@ -529,7 +540,7 @@ function StockAdjustModal({ ingredient, mode, onClose }: { ingredient: any; mode
           </p>
           <div>
             <label className="text-sm font-semibold text-gray-700">Warehouse *</label>
-            <select value={warehouseId} onChange={e => setWarehouseId(e.target.value)} className={field} autoFocus>
+            <select value={warehouseId} onChange={e => setWarehouseId(e.target.value)} className={field} aria-label="Warehouse">
               <option value="">Select warehouse...</option>
               {(warehouses as any[])?.map((w: any) => <option key={w.id} value={w.id}>{w.name}</option>)}
             </select>
@@ -541,6 +552,8 @@ function StockAdjustModal({ ingredient, mode, onClose }: { ingredient: any; mode
               value={quantity}
               onChange={e => setQuantity(e.target.value)}
               placeholder="0"
+              aria-label={`Quantity to ${isAdd ? 'add' : 'remove'}`}
+              autoFocus
               className={field}
             />
           </div>

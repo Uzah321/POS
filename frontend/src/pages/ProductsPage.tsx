@@ -1375,7 +1375,7 @@ export default function ProductsPage() {
                             <div className="flex items-center gap-1.5">
                               <p className="text-sm font-semibold text-gray-900">{p.name}</p>
                               {p.made_to_order && (
-                                <span className="inline-flex items-center gap-1 text-[10px] font-semibold px-1.5 py-0.5 rounded-full bg-orange-100 text-orange-700" title="Assembled from its recipe when sold — see Stock Production → Recipes">
+                                <span className="inline-flex items-center gap-1 text-[10px] font-semibold px-1.5 py-0.5 rounded-full bg-orange-100 text-orange-700" title="Assembled from its recipe when sold — see Production → Ingredients & Cost">
                                   <ChefHat size={10} /> Made on Order
                                 </span>
                               )}

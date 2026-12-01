@@ -194,6 +194,10 @@ Route::middleware(['auth:sanctum', 'license'])->group(function () {
     Route::post('/purchase-orders/{purchaseOrder}/receive', [PurchaseOrderController::class, 'receive']);
     Route::apiResource('purchase-orders', PurchaseOrderController::class)->except(['update', 'destroy']);
 
+    // Production runs: ingredients / raw materials in, finished goods out (ProductionController)
+    Route::get('/production/plan', [\App\Http\Controllers\Api\ProductionController::class, 'plan'])->middleware('permission:view_inventory');
+    Route::post('/production', [\App\Http\Controllers\Api\ProductionController::class, 'store'])->middleware('permission:manage_inventory');
+
     // Inventory
     Route::get('/inventory/stock-levels', [InventoryController::class, 'stockLevels']);
     Route::post('/inventory/adjust', [InventoryController::class, 'adjust']);

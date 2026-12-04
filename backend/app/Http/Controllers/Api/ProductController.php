@@ -239,6 +239,9 @@ class ProductController extends BaseApiController
         }
 
         $product->delete();
+        // Its codes go free for the products still on sale: the activity
+        // log's "deleted" entry, written just now, keeps what they were.
+        $product->releaseCodes();
         return $this->success(null, 'Product deleted');
     }
 

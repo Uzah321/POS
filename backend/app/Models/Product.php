@@ -50,6 +50,18 @@ class Product extends Model
     public function caseUnit(): HasOne { return $this->hasOne(ProductCaseUnit::class, 'case_product_id'); }
 
     /**
+     * Empties a deleted product's SKU, barcode and PLU code. The unique
+     * indexes on them count deleted rows too, so a deleted product kept its
+     * codes from everyone: a live product saved with one was "already
+     * taken", while a scan of it found nothing.
+     */
+    public function releaseCodes(): void
+    {
+        static::withTrashed()->whereKey($this->getKey())->update(['sku' => null, 'barcode' => null, 'plu_code' => null]);
+        $this->forceFill(['sku' => null, 'barcode' => null, 'plu_code' => null])->syncOriginal();
+    }
+
+    /**
      * Recompute cost_price as the sum of each ingredient's quantity × its own cost_price.
      * Only touches the DB when the product actually has ingredients defined.
      */

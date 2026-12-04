@@ -1376,9 +1376,7 @@ export default function POSPage() {
   }, [showPay, paymentMethod, isSplitPayment]);
 
   const railRef = useRef<HTMLElement>(null);
-  const gridRef = useRef<HTMLDivElement>(null);
   const railScroll = useScrollState(railRef, [categories.length]);
-  const gridScroll = useScrollState(gridRef, [pagedProducts.length, productsLoading, mobileTab]);
   const NAVY = '#0d2350';
   const NAVY_TILE = '#173463';
   const BLUE = '#2f6df6';
@@ -1560,7 +1558,7 @@ export default function POSPage() {
                 <p className="text-sm">No products found</p>
               </div>
             ) : (
-              <div ref={gridRef} className="flex-1 grid grid-cols-2 md:grid-cols-3 xl:grid-cols-5 auto-rows-max content-start gap-2.5 overflow-y-auto min-h-0 pr-1">
+              <div className="flex-1 grid grid-cols-2 md:grid-cols-3 xl:grid-cols-5 auto-rows-max content-start gap-2.5 overflow-y-auto min-h-0 pr-1">
                 {pagedProducts.map((product: any, tileIndex: number) => {
                   // A product's own colour wins, then its category's colour — used only as
                   // the backdrop when there's no photo to show.
@@ -1587,8 +1585,6 @@ export default function POSPage() {
                 })}
               </div>
             )}
-
-            <ScrollArrows targetRef={gridRef} state={gridScroll} variant="grid" />
 
             {pageCount > 1 && (
               <div className="flex items-center justify-center gap-3 flex-shrink-0">

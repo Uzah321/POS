@@ -91,22 +91,26 @@ export default function LoyaltySettingsTab({ values, edit, onOpenEmail, onOpenWh
             Loyalty is off. Switch on <b>Enable loyalty</b> to set up how points are earned and used, cards, and the messages members get.
           </p>
         )}
-        {enabled && <>
-        <div className="py-4 grid grid-cols-1 sm:grid-cols-2 gap-4">
-          <Field label="Programme name" help="Shown at the till, on receipts and in emails — like “Moyo Rewards”." error={errors.loyalty_programme_name}>
-            <input value={raw('loyalty_programme_name')} onChange={set('loyalty_programme_name')} placeholder="Rewards" maxLength={60} className={field} />
-          </Field>
+        {enabled && (
+        <div className="grid grid-cols-1 lg:grid-cols-2 lg:gap-x-10 lg:items-center">
+          <div className="py-4">
+            <Field label="Programme name" help="Shown at the till, on receipts and in emails — like “Moyo Rewards”." error={errors.loyalty_programme_name}>
+              <input value={raw('loyalty_programme_name')} onChange={set('loyalty_programme_name')} placeholder="Rewards" maxLength={60} className={field} />
+            </Field>
+          </div>
+          <ToggleRow
+            label="Join on first purchase"
+            description="Off (recommended): a customer joins only when signed up at the till or on the Customers page — with their phone number, date of birth and loyalty card. On: any customer picked at the till joins with their first purchase, even without those."
+            checked={isOn(get('loyalty_auto_enrol'))}
+            onChange={(v) => edit({ loyalty_auto_enrol: v })}
+          />
         </div>
-        <ToggleRow
-          label="Join on first purchase"
-          description="Off (recommended): a customer joins only when signed up at the till or on the Customers page — with their phone number, date of birth and loyalty card. On: any customer picked at the till joins with their first purchase, even without those."
-          checked={isOn(get('loyalty_auto_enrol'))}
-          onChange={(v) => edit({ loyalty_auto_enrol: v })}
-        />
-        </>}
+        )}
       </Section>
 
-      {enabled && <>
+      {enabled && (
+      // Two to a row on a wide screen, in the order they stack on a narrow one.
+      <div className="grid grid-cols-1 xl:grid-cols-2 gap-6 items-start">
 
       <Section icon={Coins} title="Earning Points" bodyClassName="p-6 space-y-5">
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -202,6 +206,7 @@ export default function LoyaltySettingsTab({ values, edit, onOpenEmail, onOpenWh
         />
       </Section>
 
+      <div className="space-y-6 min-w-0">
       <Section icon={Sparkles} title="Bonuses and Expiry" bodyClassName="p-6 grid grid-cols-1 sm:grid-cols-2 gap-4">
         <Field label="Welcome bonus (points)" help="Given once, when a customer joins. 0 = none." error={errors.loyalty_welcome_points}>
           <input type="number" min="0" step="1" inputMode="numeric" value={raw('loyalty_welcome_points')} onChange={set('loyalty_welcome_points')} placeholder="0" className={field} />
@@ -231,6 +236,7 @@ export default function LoyaltySettingsTab({ values, edit, onOpenEmail, onOpenWh
           </div>
         )}
       </Section>
+      </div>
 
       <Section icon={MessageCircle} title="Messages to Customers" bodyClassName="px-6 py-2">
         {!(values.whatsapp_phone_number_id && values.whatsapp_access_token_set === 'true') && (
@@ -292,7 +298,8 @@ export default function LoyaltySettingsTab({ values, edit, onOpenEmail, onOpenWh
         )}
         <p className="text-xs text-gray-400">Worked out by the server exactly as a sale is (before any tax, discount or product rules). Changes here take effect once you Save Changes.</p>
       </Section>
-      </>}
+      </div>
+      )}
     </div>
   );
 }

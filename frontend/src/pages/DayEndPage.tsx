@@ -459,7 +459,7 @@ export default function DayEndPage() {
   };
 
   return (
-    <div className="w-full sm:p-6 max-w-6xl mx-auto space-y-6">
+    <div className="w-full space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="text-2xl font-bold text-gray-900">Day End &mdash; EOD</h1>
@@ -508,14 +508,14 @@ export default function DayEndPage() {
 
       {/* Summary grid */}
       {isLoading ? (
-        <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-          {Array.from({ length: 8 }).map((_, i) => (
+        <div className="grid grid-cols-2 md:grid-cols-4 xl:grid-cols-6 gap-4">
+          {Array.from({ length: 12 }).map((_, i) => (
             <div key={i} className="bg-gray-100 rounded-md h-20 animate-pulse" />
           ))}
         </div>
       ) : summary ? (
         <>
-          <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+          <div className="grid grid-cols-2 md:grid-cols-4 xl:grid-cols-6 gap-4">
             <Stat label="Total Revenue"   value={format(salesAfterRefunds(summary))} sub={summary.total_refunds > 0 ? `After ${format(summary.total_refunds)} refunded` : undefined} />
             <Stat label="Transactions"    value={String(summary.total_transactions ?? 0)} />
             <Stat label="Cash Sales"      value={format(summary.cash_sales ?? 0)} />
@@ -531,6 +531,8 @@ export default function DayEndPage() {
             <Stat label="Net Revenue"     value={format(summary.net_revenue ?? 0)} sub="After expenses, salaries, rent & refunds" />
           </div>
 
+          {/* The breakdowns two to a row on a wide screen; one left on its own takes the whole row. */}
+          <div className="grid grid-cols-1 xl:grid-cols-2 gap-6 items-start xl:[&>*:last-child:nth-child(odd)]:col-span-2 empty:hidden">
           {/* Cashier Breakdown */}
           {(summary.cashier_breakdown?.length ?? 0) > 0 && (
             <div className="bg-white rounded-md border border-gray-200 overflow-x-auto">
@@ -607,6 +609,7 @@ export default function DayEndPage() {
               <ExchangeList rows={summary.exchanges} currencies={currencies} />
             </div>
           )}
+          </div>
         </>
       ) : (
         <p className="text-gray-400">No data for this date.</p>
@@ -654,8 +657,9 @@ export default function DayEndPage() {
       /* Submit EOD form */
       <div className="bg-white rounded-md border border-gray-200 p-6">
         <h2 className="font-semibold text-gray-700 mb-4">Submit End of Day{branchName ? ` — ${branchName}` : ''}</h2>
-        <form onSubmit={handleSubmit(() => setConfirming(true))} className="grid grid-cols-1 md:grid-cols-2 gap-4">
-          <div className="md:col-span-2 space-y-2">
+        <form onSubmit={handleSubmit(() => setConfirming(true))} className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
+          {/* Wide screen: the count, with the opening cash and notes beside it. */}
+          <div className="md:col-span-2 space-y-2 min-w-0">
             <p className="text-sm font-medium text-gray-700">Count the cash, one currency at a time <span className="text-red-500">*</span></p>
             {(summary?.unrecorded_currency_sales ?? 0) > 0 && (
               <p className="text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-md px-3 py-2">
@@ -664,6 +668,7 @@ export default function DayEndPage() {
             )}
             <CurrencyCount lines={drawer} counts={counts} onCountsChange={setCounts} baseSymbol={baseSymbol} />
           </div>
+          <div className="md:col-span-2 xl:col-span-1 grid grid-cols-1 md:grid-cols-2 xl:grid-cols-1 gap-4 content-start">
           <div>
             <label className="block text-sm font-medium text-gray-700 mb-1">Opening Cash for Next Day ({activeCurrency?.code ?? 'USD'})</label>
             <input
@@ -674,7 +679,7 @@ export default function DayEndPage() {
             />
             {errors.opening_cash && <p className="text-red-500 text-xs mt-1">{errors.opening_cash.message}</p>}
           </div>
-          <div className="md:col-span-2">
+          <div className="md:col-span-2 xl:col-span-1">
             <label className="block text-sm font-medium text-gray-700 mb-1">Manager Notes</label>
             <input
               {...register('notes')}
@@ -682,7 +687,8 @@ export default function DayEndPage() {
               placeholder="Optional remarks..."
             />
           </div>
-          <div className="md:col-span-2">
+          </div>
+          <div className="md:col-span-2 xl:col-span-3">
             <button
               type="submit"
               disabled={submitMutation.isPending || !summary || drawerTotals.counted == null}

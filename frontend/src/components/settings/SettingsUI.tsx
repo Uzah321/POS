@@ -29,6 +29,18 @@ export function ToggleRow({ label, description, checked, onChange }: { label: st
   );
 }
 
+/**
+ * Switches two to a row on a wide screen, one under the other on a narrow one.
+ * The last row loses its rule, as the last switch of a single column does.
+ */
+export function ToggleGrid({ children }: { children: ReactNode }) {
+  return (
+    <div className="grid grid-cols-1 lg:grid-cols-2 lg:gap-x-10 lg:[&>*:nth-child(odd):nth-last-child(-n+2)]:border-0 lg:[&>*:nth-child(odd):nth-last-child(-n+2)~*]:border-0">
+      {children}
+    </div>
+  );
+}
+
 /** One card of settings, under a heading. */
 export function Section({ icon: Icon, title, bodyClassName = 'p-6', children }: { icon: LucideIcon; title: string; bodyClassName?: string; children: ReactNode }) {
   return (

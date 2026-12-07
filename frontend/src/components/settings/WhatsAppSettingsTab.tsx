@@ -91,7 +91,8 @@ export default function WhatsAppSettingsTab({ values, edit, unsaved }: {
   const missing = (status?.templates ?? []).filter((t) => !t.status).length;
 
   return (
-    <div className="space-y-6">
+    // Two to a row on a wide screen, in the order they're done.
+    <div className="grid grid-cols-1 xl:grid-cols-2 gap-6 items-start">
       <Section icon={MessageCircle} title="Connect WhatsApp (Meta WhatsApp Cloud API)" bodyClassName="p-6 space-y-4">
         <div className="flex items-center gap-2 text-sm">
           {status?.configured

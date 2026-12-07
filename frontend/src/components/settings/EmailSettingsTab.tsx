@@ -27,7 +27,8 @@ export default function EmailSettingsTab({ values, edit, unsaved }: {
   });
 
   return (
-    <div className="space-y-6">
+    // The test beside the settings on a wide screen.
+    <div className="grid grid-cols-1 xl:grid-cols-[minmax(0,2fr)_minmax(0,1fr)] gap-6 items-start">
       <Section icon={Mail} title="Outgoing Email (SMTP)" bodyClassName="p-6 space-y-4">
         <p className="text-xs text-gray-500">
           Your email provider gives these details — Gmail, Outlook / Microsoft 365, Zoho, or your website host. For Gmail use smtp.gmail.com, port 587, TLS, and an “app password” (not your normal one).

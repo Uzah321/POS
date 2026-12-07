@@ -55,13 +55,15 @@ export default function LicensePage() {
   });
 
   return (
-    <div className="space-y-6 max-w-5xl">
+    <div className="space-y-6">
       <div>
         <h1 className="text-2xl font-bold text-gray-900">License</h1>
         <p className="text-gray-500 text-sm">Monthly license for this installation.</p>
       </div>
 
-      <div className="bg-white rounded-md shadow-sm border border-gray-100 p-5 space-y-4">
+      {/* Wide screen: the licence as it stands beside the box for a new key. */}
+      <div className="bg-white rounded-md shadow-sm border border-gray-100 p-5 grid grid-cols-1 gap-4 xl:grid-cols-2 xl:gap-x-8 xl:items-center">
+        <div className="space-y-4 min-w-0">
         {isLoading ? <Loader2 className="animate-spin text-gray-400" /> : (
           <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
             <div>
@@ -76,8 +78,9 @@ export default function LicensePage() {
         {status && !status.enforced && (
           <p className="text-xs text-gray-500">License enforcement is switched off on this install (set <code>LICENSE_ENFORCE=true</code> to enable it).</p>
         )}
+        </div>
 
-        <form onSubmit={(e) => { e.preventDefault(); if (key.trim()) activate.mutate(); }} className="flex flex-wrap gap-2 pt-2 border-t border-gray-100">
+        <form onSubmit={(e) => { e.preventDefault(); if (key.trim()) activate.mutate(); }} className="flex flex-wrap gap-2 pt-4 border-t border-gray-100 xl:pt-0 xl:border-t-0 xl:border-l xl:pl-8 xl:py-2">
           <div className="relative flex-1 min-w-[240px]">
             <KeyRound size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
             <input
@@ -105,7 +108,7 @@ export default function LicensePage() {
               value={clientName}
               onChange={(e) => setClientName(e.target.value)}
               placeholder="Client name"
-              className="flex-1 min-w-[200px] px-3 py-2 border border-gray-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-amber-500"
+              className="flex-1 min-w-[200px] sm:max-w-md px-3 py-2 border border-gray-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-amber-500"
             />
             <button
               type="submit"

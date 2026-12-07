@@ -80,6 +80,8 @@ export default function ReceiptOptionsCard({ values, show, onShowChange, onFoote
       </div>
       <div className="p-4 sm:p-6 grid grid-cols-1 lg:grid-cols-[1fr_auto] gap-6">
         <div className="space-y-5 min-w-0">
+          {/* The four groups two by two on a wide screen. */}
+          <div className="grid grid-cols-1 xl:grid-cols-2 gap-x-8 gap-y-5 items-start">
           {GROUPS.map((group) => (
             <div key={group}>
               <p className="text-xs font-bold text-gray-400 uppercase tracking-widest mb-1">{group}</p>
@@ -128,6 +130,7 @@ export default function ReceiptOptionsCard({ values, show, onShowChange, onFoote
               )}
             </div>
           ))}
+          </div>
           <p className="text-xs text-gray-400">
             <span className="font-semibold text-amber-600">ZIMRA</span>: a receipt fiscalised with ZIMRA always keeps these, as ZIMRA requires.
             Layout, font and paper size are set per device in Hardware › Receipt. Click <b>Save Changes</b> to apply.

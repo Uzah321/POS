@@ -1,4 +1,4 @@
-import { useState, useRef, useEffect } from 'react';
+import { useState, useRef, useEffect, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { useSearchParams } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
@@ -721,9 +721,12 @@ function RecipesPanel({ initialProductId }: { initialProductId?: number }) {
   );
 
   return (
-    <div className="space-y-6">
+    // Wide screen: the product and its ingredients on the left; its description,
+    // picture and profit beside them.
+    <div className="grid grid-cols-1 xl:grid-cols-[minmax(0,3fr)_minmax(0,2fr)] gap-6 items-start">
       {printPortal}
 
+      <div className={`space-y-6 min-w-0 ${product ? '' : 'xl:col-span-2'}`}>
       {/* Product picker */}
       <div className="bg-white rounded-lg border border-gray-100 shadow-sm p-5 space-y-4">
         <h2 className="font-semibold text-gray-700 text-sm">Product</h2>
@@ -787,8 +790,7 @@ function RecipesPanel({ initialProductId }: { initialProductId?: number }) {
       </div>
 
       {product && (
-        <>
-          {/* Ingredient list */}
+          /* Ingredient list */
           <div className="bg-white rounded-lg border border-gray-100 shadow-sm p-5 space-y-4">
             <div className="flex items-center justify-between">
               <h2 className="font-semibold text-gray-700 text-sm">Ingredients</h2>
@@ -854,7 +856,11 @@ function RecipesPanel({ initialProductId }: { initialProductId?: number }) {
               <p className="text-sm text-gray-300 italic text-center py-4">No ingredients added yet</p>
             )}
           </div>
+      )}
+      </div>
 
+      {product && (
+        <div className="space-y-6 min-w-0">
           {/* Item Description */}
           <div className="bg-white rounded-lg border border-gray-100 shadow-sm p-5 space-y-3">
             <div className="flex items-center justify-between">
@@ -910,7 +916,7 @@ function RecipesPanel({ initialProductId }: { initialProductId?: number }) {
             <h2 className="font-semibold text-gray-700 text-sm mb-3 flex items-center gap-2">
               <TrendingUp size={15} className="text-emerald-600" /> Cost &amp; Profit
             </h2>
-            <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+            <div className="grid grid-cols-2 md:grid-cols-4 xl:grid-cols-2 gap-3">
               <div className="bg-gray-50 rounded-lg p-3">
                 <p className="text-xs text-gray-400">Recipe Cost</p>
                 <p className="text-base font-bold text-gray-800">{format(calculatedCost)}</p>
@@ -943,13 +949,17 @@ function RecipesPanel({ initialProductId }: { initialProductId?: number }) {
               }
             </button>
           </div>
-        </>
+        </div>
       )}
     </div>
   );
 }
 
-function CaseBreakingPanel({ warehouseId }: { warehouseId: number | '' }) {
+function CaseBreakingPanel({ warehouseId, warehouseCard }: {
+  warehouseId: number | '';
+  /** The warehouse picker, above the cases waiting to be broken. */
+  warehouseCard: ReactNode;
+}) {
   const qc = useQueryClient();
   const [caseProduct, setCaseProduct] = useState<any>(null);
   const [casesToBreak, setCasesToBreak] = useState('1');
@@ -1055,7 +1065,10 @@ function CaseBreakingPanel({ warehouseId }: { warehouseId: number | '' }) {
   const unitsProduced = unitDef ? (parseFloat(casesToBreak) || 0) * unitDef.unitsPerCase : 0;
 
   return (
-    <div className="space-y-6">
+    // Wide screen: the cases waiting on the left, the one being broken beside them.
+    <div className="grid grid-cols-1 xl:grid-cols-2 gap-6 items-start">
+      <div className="space-y-6 min-w-0">
+      {warehouseCard}
       <div className="bg-white rounded-lg border border-gray-100 shadow-sm p-5 space-y-3">
         <h2 className="font-semibold text-gray-700 text-sm flex items-center gap-1.5">
           <PackageOpen size={15} className="text-amber-500" /> Pending Bulk Breaks
@@ -1105,7 +1118,9 @@ function CaseBreakingPanel({ warehouseId }: { warehouseId: number | '' }) {
           </div>
         )}
       </div>
+      </div>
 
+      <div className="space-y-6 min-w-0">
       <div className="bg-white rounded-lg border border-gray-100 shadow-sm p-5 space-y-4">
         <h2 className="font-semibold text-gray-700 text-sm">Case / Bulk Product</h2>
         {caseProduct ? (
@@ -1206,6 +1221,7 @@ function CaseBreakingPanel({ warehouseId }: { warehouseId: number | '' }) {
           </button>
         </div>
       )}
+      </div>
     </div>
   );
 }
@@ -1250,7 +1266,12 @@ interface RunResult { reference: string; product: RunMove & { quantity: number }
 
 const qtyText = (n: number) => String(Math.round(n * 1000) / 1000);
 
-function ProductionRunPanel({ warehouseId, onOpenRecipe }: { warehouseId: number | ''; onOpenRecipe: (productId: number) => void }) {
+function ProductionRunPanel({ warehouseId, warehouseCard, onOpenRecipe }: {
+  warehouseId: number | '';
+  /** The warehouse picker, first of the steps. */
+  warehouseCard: ReactNode;
+  onOpenRecipe: (productId: number) => void;
+}) {
   const qc = useQueryClient();
   const { format } = useCurrencyStore();
   const [product, setProduct] = useState<PickedProduct | null>(null);
@@ -1396,6 +1417,11 @@ function ProductionRunPanel({ warehouseId, onOpenRecipe }: { warehouseId: number
           <p className="text-emerald-700">Cost {format(last.total_cost)} — {format(last.unit_cost)} each</p>
         </div>
       )}
+
+      {/* Wide screen: the steps on the left, the notes and Record beside them. */}
+      <div className="grid grid-cols-1 xl:grid-cols-[minmax(0,3fr)_minmax(0,2fr)] gap-6 items-start">
+      <div className="space-y-6 min-w-0">
+      {warehouseCard}
 
       {/* 1. What was made */}
       <div className="bg-white rounded-lg border border-blue-100 shadow-sm p-5 space-y-4">
@@ -1546,7 +1572,9 @@ function ProductionRunPanel({ warehouseId, onOpenRecipe }: { warehouseId: number
           )}
         </div>
       )}
+      </div>
 
+      <div className="space-y-6 min-w-0">
       {/* Notes */}
       {product && (
         <div className="bg-white rounded-lg border border-gray-100 shadow-sm p-5">
@@ -1580,6 +1608,8 @@ function ProductionRunPanel({ warehouseId, onOpenRecipe }: { warehouseId: number
         >
           {record.isPending ? <><Loader2 size={16} className="animate-spin" /> Recording...</> : <><Factory size={16} /> Record Production</>}
         </button>
+      </div>
+      </div>
       </div>
     </>
   );
@@ -1627,7 +1657,7 @@ export default function StockProductionPage() {
   );
 
   return (
-    <div className="w-full max-w-3xl mx-auto space-y-6">
+    <div className="w-full space-y-6">
       {/* Header */}
       <div>
         <h1 className="text-2xl font-bold text-gray-900 flex items-center gap-2">
@@ -1657,15 +1687,9 @@ export default function StockProductionPage() {
           initialProductId={recipeProductId ?? (deepLinkProductId ? Number(deepLinkProductId) : undefined)}
         />
       ) : tab === 'breaking' ? (
-        <>
-          {warehouseCard}
-          <CaseBreakingPanel warehouseId={warehouseId} />
-        </>
+        <CaseBreakingPanel warehouseId={warehouseId} warehouseCard={warehouseCard} />
       ) : (
-        <>
-          {warehouseCard}
-          <ProductionRunPanel warehouseId={warehouseId} onOpenRecipe={(id) => { setRecipeProductId(id); setTab('recipes'); }} />
-        </>
+        <ProductionRunPanel warehouseId={warehouseId} warehouseCard={warehouseCard} onOpenRecipe={(id) => { setRecipeProductId(id); setTab('recipes'); }} />
       )}
     </div>
   );

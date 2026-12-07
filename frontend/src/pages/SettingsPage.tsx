@@ -6,7 +6,7 @@ import {
   Gift, Mail, MessageCircle, Star,
 } from 'lucide-react';
 import FeedbackSettingsTab from '../components/settings/FeedbackSettingsTab';
-import { Section, ToggleRow } from '../components/settings/SettingsUI';
+import { Section, ToggleGrid, ToggleRow } from '../components/settings/SettingsUI';
 import { field, isNotOff, isOn } from '../components/settings/settingsValues';
 import LoyaltySettingsTab from '../components/settings/LoyaltySettingsTab';
 import EmailSettingsTab from '../components/settings/EmailSettingsTab';
@@ -127,13 +127,17 @@ function ScaleLabelPreset({ onApply }: { onApply: (kind: 'weight' | 'price', lay
 
   return (
     <div className="rounded-lg border border-blue-100 bg-blue-50/40 p-4 space-y-3">
-      <div className="flex items-center gap-2">
-        <Scale size={15} className="text-blue-600" />
-        <p className="text-sm font-semibold text-gray-900">DIGI SM-110 label scale</p>
+      {/* Wide screen: what it's for beside the choices, rather than the choices stretched across. */}
+      <div className="grid grid-cols-1 xl:grid-cols-[minmax(0,2fr)_minmax(0,3fr)] gap-x-8 gap-y-3 xl:items-end">
+      <div className="space-y-3">
+        <div className="flex items-center gap-2">
+          <Scale size={15} className="text-blue-600" />
+          <p className="text-sm font-semibold text-gray-900">DIGI SM-110 label scale</p>
+        </div>
+        <p className="text-xs text-gray-500">
+          The scale prints a barcode on each label; the till scans it. Pick the barcode layout the scale is programmed with (its SPEC 00), what it puts in the barcode (SPEC 01) and its flag digits (usually 20), then press Apply and scan a label below to check.
+        </p>
       </div>
-      <p className="text-xs text-gray-500">
-        The scale prints a barcode on each label; the till scans it. Pick the barcode layout the scale is programmed with (its SPEC 00), what it puts in the barcode (SPEC 01) and its flag digits (usually 20), then press Apply and scan a label below to check.
-      </p>
       <div className="grid grid-cols-1 sm:grid-cols-[1fr_2fr_80px_auto] gap-3 items-end">
         <div>
           <label className="block text-xs text-gray-500 mb-1">Barcode carries</label>
@@ -165,6 +169,7 @@ function ScaleLabelPreset({ onApply }: { onApply: (kind: 'weight' | 'price', lay
         >
           Apply
         </button>
+      </div>
       </div>
       {!flagOk && flag !== '' && (
         <p className="text-xs text-red-600">This layout has a {layout.flagLength}-digit flag.</p>
@@ -243,7 +248,7 @@ function ScaleLabelTest({ settings, onApply, onReadAs }: {
         onKeyDown={(e) => { if (e.key === 'Enter') e.preventDefault(); }}
         onFocus={(e) => e.target.select()}
         placeholder="e.g. 2000012064356"
-        className={`${field} font-mono`}
+        className={`${field} font-mono sm:max-w-md`}
       />
       {trimmed && (
         <div className="mt-2 text-sm space-y-2">
@@ -494,7 +499,7 @@ export default function SettingsPage() {
   );
 
   return (
-    <div className="space-y-6 max-w-3xl">
+    <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="text-2xl font-bold text-gray-900">Settings</h1>
@@ -534,12 +539,13 @@ export default function SettingsPage() {
 
       {tab === 'business' && (
         <Section icon={Building2} title="Business Profile">
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          {/* Wide screen: name, phone and email beside the logo; address and tax numbers under them. */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-x-6 gap-y-4 items-start">
             <div className="sm:col-span-2">
               <label className="block text-sm font-semibold text-gray-700 mb-1.5">Business Name</label>
               <input value={values.company_name ?? ''} onChange={set('company_name')} placeholder="Core" className={field} />
             </div>
-            <div className="sm:col-span-2">
+            <div className="sm:col-span-2 xl:row-span-2">
               <CompanyLogoField value={values.company_logo} onChange={(logo) => edit({ company_logo: logo })} />
             </div>
             <div>
@@ -568,7 +574,7 @@ export default function SettingsPage() {
 
       {tab === 'tax' && (
         <>
-          <Section icon={Percent} title="Tax" bodyClassName="px-6 py-2">
+          <Section icon={Percent} title="Tax" bodyClassName="px-6 py-2 grid grid-cols-1 lg:grid-cols-2 lg:gap-x-10 lg:[&>*]:border-0">
             <ToggleRow
               label="Enable Tax"
               description="Work out the VAT inside your prices on every sale, for the receipt's VAT breakdown, reports and fiscal receipts. Prices already include VAT, so totals don't change."
@@ -605,28 +611,30 @@ export default function SettingsPage() {
 
       {tab === 'register' && (
         <Section icon={ShoppingCart} title="Register Preferences" bodyClassName="px-6 py-2">
-          <ToggleRow
-            label="Multi-Currency"
-            description="Support multiple currencies at checkout"
-            checked={toggles.multi_currency_enabled}
-            onChange={(v) => edit({ multi_currency_enabled: v })}
-          />
+          <ToggleGrid>
+            <ToggleRow
+              label="Multi-Currency"
+              description="Support multiple currencies at checkout"
+              checked={toggles.multi_currency_enabled}
+              onChange={(v) => edit({ multi_currency_enabled: v })}
+            />
+            <ToggleRow
+              label="Require Table Number"
+              description="Enforce table selection on the Register page"
+              checked={toggles.require_table_number}
+              onChange={(v) => edit({ require_table_number: v })}
+            />
+          </ToggleGrid>
           <div className="rounded-md border border-gray-200 bg-gray-50 px-4 py-3">
             <p className="text-sm font-semibold text-gray-900">Receipt Printing</p>
             <p className="text-sm text-gray-600 mt-1">Every completed order prints a receipt. Choose the receipt printer mode from the Hardware page for Bluetooth/system or USB receipt printers.</p>
           </div>
-          <ToggleRow
-            label="Require Table Number"
-            description="Enforce table selection on the Register page"
-            checked={toggles.require_table_number}
-            onChange={(v) => edit({ require_table_number: v })}
-          />
 
           {/* POS Tile Colour Theme */}
           <div className="py-4">
             <p className="text-sm font-semibold text-gray-900 mb-0.5">Product Tile Colour Theme</p>
             <p className="text-xs text-gray-400 mb-3">Choose the colour scheme for product tiles on the Advanced POS register.</p>
-            <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+            <div className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-6 gap-2">
               {[
                 { key: 'rainbow',    label: 'Rainbow',    swatches: ['bg-green-200','bg-blue-200','bg-purple-200','bg-orange-200','bg-pink-200'] },
                 { key: 'blue',       label: 'Ocean Blue', swatches: ['bg-blue-100','bg-blue-200','bg-blue-300','bg-sky-100','bg-cyan-100'] },
@@ -661,20 +669,22 @@ export default function SettingsPage() {
       )}
 
       {tab === 'inventory' && (
-        <Section icon={Package} title="Inventory Settings" bodyClassName="p-6 space-y-4">
-          <ToggleRow
-            label="Low Stock Alerts"
-            description="Show alerts when items fall below reorder point"
-            checked={toggles.low_stock_alerts}
-            onChange={(v) => edit({ low_stock_alerts: v })}
-          />
-          <ToggleRow
-            label="Block Sales of Out-of-Stock Items"
-            description="Prevent selling products when stock is zero or negative. Disable to allow selling regardless of stock level."
-            checked={toggles.block_negative_stock}
-            onChange={(v) => edit({ block_negative_stock: v })}
-          />
-          <div>
+        <Section icon={Package} title="Inventory Settings" bodyClassName="px-6 py-2">
+          <ToggleGrid>
+            <ToggleRow
+              label="Low Stock Alerts"
+              description="Show alerts when items fall below reorder point"
+              checked={toggles.low_stock_alerts}
+              onChange={(v) => edit({ low_stock_alerts: v })}
+            />
+            <ToggleRow
+              label="Block Sales of Out-of-Stock Items"
+              description="Prevent selling products when stock is zero or negative. Disable to allow selling regardless of stock level."
+              checked={toggles.block_negative_stock}
+              onChange={(v) => edit({ block_negative_stock: v })}
+            />
+          </ToggleGrid>
+          <div className="py-4 border-t border-gray-50">
             <label className="block text-sm font-semibold text-gray-700 mb-1.5">Default Low Stock Threshold</label>
             <input
               type="number"
@@ -711,7 +721,7 @@ export default function SettingsPage() {
           weight or price, instead of the barcode being a literal SKU. */}
       {tab === 'barcodes' && (
         <Section icon={Barcode} title="Barcodes" bodyClassName="p-6 space-y-6">
-          <p className="text-xs text-gray-400 -mt-2">
+          <p className="text-xs text-gray-400 -mt-2 max-w-5xl">
             For a scale that prints barcodes with a weight or price embedded in the digits, instead of a literal product barcode. Give each sold-by-weight product a PLU Code (on its product page) matching what the scale encodes.
             Random Weight Barcodes are on from the start, set for the counter scale's labels: flag 20, and the item's 3-digit PLU Code from digit 4 (label 2001085010869 is item 108). A product's own barcode still wins if it also starts with the flag.
             A field left blank uses the grey value shown in it. Scanning a label (or typing a PLU Code) into any product search finds its product too.
@@ -719,6 +729,8 @@ export default function SettingsPage() {
 
           <ScaleLabelPreset onApply={applyScaleLayout} />
 
+          {/* The two kinds of label side by side on a wide screen. */}
+          <div className="grid grid-cols-1 xl:grid-cols-2 gap-x-10 gap-y-6 items-start">
           {/* Random Weight */}
           <div>
             <ToggleRow
@@ -777,6 +789,7 @@ export default function SettingsPage() {
                 Give the scale's price labels their own flag, or switch Random Weight Barcodes off.
               </p>
             )}
+          </div>
           </div>
 
           <ScaleLabelTest settings={{ ...values, ...toggles }} onApply={applyScaleLayout} onReadAs={readLabelsAs} />

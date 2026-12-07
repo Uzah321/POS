@@ -380,7 +380,7 @@ export default function ShiftEndPage() {
   );
 
   return (
-    <div className="w-full sm:p-6 max-w-5xl mx-auto space-y-6">
+    <div className="w-full space-y-6">
       {/* Header */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
@@ -432,6 +432,9 @@ export default function ShiftEndPage() {
                 ))}
           </div>
 
+          {/* Wide screen: the shift's takings and sales on the left, the count beside them. */}
+          <div className="grid grid-cols-1 xl:grid-cols-2 gap-6 items-start [&>*:first-child:empty]:hidden xl:[&>*:first-child:empty+*]:col-span-2">
+          <div className="space-y-6 min-w-0">
           {/* Payment breakdown */}
           {summary && (
             <div className="bg-white rounded-md border border-gray-200 p-4 space-y-4">
@@ -528,9 +531,10 @@ export default function ShiftEndPage() {
               No sales recorded for this shift yet.
             </div>
           )}
+          </div>
 
           {/* Count each currency & close shift */}
-          <div className="bg-white rounded-md border border-gray-200 p-6 space-y-4">
+          <div className="bg-white rounded-md border border-gray-200 p-6 space-y-4 min-w-0">
             <div>
               <h2 className="font-semibold text-gray-800 mb-1">Close Shift</h2>
               <p className="text-sm text-gray-500">Count the cash in your drawer one currency at a time and enter each amount in that currency.</p>
@@ -559,6 +563,7 @@ export default function ShiftEndPage() {
             >
               {drawerTotals.counted == null ? 'Count your cash to close the shift' : 'Close Shift & Submit'}
             </button>
+          </div>
           </div>
 
           {/* Cashier's own past shifts */}

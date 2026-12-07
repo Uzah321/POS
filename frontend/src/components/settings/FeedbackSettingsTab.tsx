@@ -159,16 +159,19 @@ export default function FeedbackSettingsTab({ values, edit }: {
       {on && (
         <div className="space-y-6 py-5">
           <div className="grid grid-cols-1 gap-6 lg:grid-cols-[1fr_auto]">
-            <div className="min-w-0 space-y-4">
+            <div className="min-w-0 grid grid-cols-1 sm:grid-cols-2 gap-4 content-start">
               <Field label="Receipt heading">
                 <input value={values.feedback_heading ?? ''} onChange={(e) => edit({ feedback_heading: e.target.value })} maxLength={60} placeholder={FEEDBACK_HEADING} className={field} />
               </Field>
               <Field label="Button text">
                 <input value={values.feedback_cta ?? ''} onChange={(e) => edit({ feedback_cta: e.target.value })} maxLength={30} placeholder={FEEDBACK_CTA} className={field} />
               </Field>
-              <Field label="Welcome message on the page" help="Shown under the stars. Optional.">
-                <textarea value={values.feedback_intro ?? ''} onChange={(e) => edit({ feedback_intro: e.target.value })} maxLength={200} rows={2} placeholder="Thank you for shopping with us! It only takes 30 seconds." className={`${field} resize-none`} />
-              </Field>
+              <div className="sm:col-span-2">
+                <Field label="Welcome message on the page" help="Shown under the stars. Optional.">
+                  <textarea value={values.feedback_intro ?? ''} onChange={(e) => edit({ feedback_intro: e.target.value })} maxLength={200} rows={2} placeholder="Thank you for shopping with us! It only takes 30 seconds." className={`${field} resize-none`} />
+                </Field>
+              </div>
+              <div className="sm:col-span-2">
               <Field label="Page colour" help="The rating page's colour. The receipt prints in black.">
                 <div className="flex flex-wrap items-center gap-2">
                   {FEEDBACK_ACCENTS.map((c) => (
@@ -186,6 +189,7 @@ export default function FeedbackSettingsTab({ values, edit }: {
                   <input type="color" value={accent} onChange={(e) => edit({ feedback_accent: e.target.value })} aria-label="Another colour" className="h-8 w-12 cursor-pointer p-0.5" />
                 </div>
               </Field>
+              </div>
             </div>
 
             <div>
@@ -196,7 +200,9 @@ export default function FeedbackSettingsTab({ values, edit }: {
             </div>
           </div>
 
-          <div>
+          {/* Wide screen: the page's link beside where it's served from. */}
+          <div className="grid grid-cols-1 gap-x-8 gap-y-3 xl:grid-cols-[minmax(0,3fr)_minmax(0,2fr)] xl:items-start">
+          <div className="min-w-0">
             <p className="text-sm font-semibold text-gray-700">The rating page</p>
             <div className="mt-1.5 flex flex-wrap items-center gap-2">
               <code className="min-w-0 flex-1 truncate bg-gray-50 px-3 py-2 text-sm text-gray-700">{link}</code>
@@ -213,11 +219,12 @@ export default function FeedbackSettingsTab({ values, edit }: {
                 This till runs on its own server ({publicSiteOrigin()}), which customers' phones can't reach. Enter your online Core address below.
               </p>
             )}
-            <div className="mt-3 max-w-md">
-              <Field label="Page address" help="Leave blank to use this Core site's address.">
-                <input value={values.feedback_site ?? ''} onChange={(e) => edit({ feedback_site: e.target.value })} placeholder={publicSiteOrigin()} className={field} />
-              </Field>
-            </div>
+          </div>
+          <div className="max-w-md xl:max-w-none">
+            <Field label="Page address" help="Leave blank to use this Core site's address.">
+              <input value={values.feedback_site ?? ''} onChange={(e) => edit({ feedback_site: e.target.value })} placeholder={publicSiteOrigin()} className={field} />
+            </Field>
+          </div>
           </div>
 
           <PagePhotos />
@@ -228,11 +235,11 @@ export default function FeedbackSettingsTab({ values, edit }: {
               Pick up to {FEEDBACK_MAX_PRODUCTS}, in the order to show them. Leave it empty to show your best sellers of the last 60 days, those with a picture first.
             </p>
             {chosen.length > 0 && (
-              <ul className="mt-3 divide-y divide-gray-50">
+              <ul className="mt-3 grid grid-cols-1 gap-x-8 lg:grid-cols-2">
                 {chosen.map((id, i) => {
                   const p = byId.get(id);
                   return (
-                    <li key={id} className="flex items-center gap-3 py-2">
+                    <li key={id} className="flex items-center gap-3 border-b border-gray-50 py-2">
                       <div className="flex h-10 w-10 flex-shrink-0 items-center justify-center overflow-hidden bg-gray-50">
                         {p?.image ? <img src={p.image} alt="" className="h-full w-full object-contain" /> : <ImageIcon size={16} className="text-gray-300" />}
                       </div>

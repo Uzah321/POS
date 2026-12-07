@@ -6,7 +6,7 @@ import { Loader2, ShieldCheck, ShieldAlert, RefreshCw, Plus, ChevronDown, Chevro
 import toast from 'react-hot-toast';
 
 const field = 'w-full border border-gray-200 rounded-md px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 bg-gray-50 focus:bg-white transition-colors';
-const btn = 'inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-semibold transition-colors disabled:opacity-50';
+const btn = 'inline-flex items-center gap-1.5 whitespace-nowrap px-3 py-1.5 rounded-md text-xs font-semibold transition-colors disabled:opacity-50';
 const btnPrimary = `${btn} bg-blue-600 hover:bg-blue-700 text-white`;
 const btnGhost = `${btn} bg-gray-100 hover:bg-gray-200 text-gray-700`;
 
@@ -489,7 +489,7 @@ export default function FiscalisationPanel() {
       {isLoading ? (
         <div className="flex justify-center py-8"><Loader2 size={22} className="animate-spin text-blue-500" /></div>
       ) : (
-        <div className="space-y-2">
+        <div className="grid grid-cols-1 xl:grid-cols-2 gap-2 items-start">
           {(registers ?? []).map((r: any) => <RegisterCard key={r.id} register={r} taxRates={taxRates ?? []} />)}
           {(registers ?? []).length === 0 && (
             <p className="text-xs text-gray-400 py-2">No tills set up yet for this branch — add one below to start fiscalising.</p>

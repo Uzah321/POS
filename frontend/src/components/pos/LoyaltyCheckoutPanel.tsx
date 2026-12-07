@@ -3,13 +3,10 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { CreditCard, Gift, Loader2, Search, UserPlus, X } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { customersApi, loyaltyApi, type MemberDetails } from '../../api';
-import { pointsValue, type LoyaltyQuote } from '../../lib/loyalty';
+import { cleanCard, pointsValue, type LoyaltyQuote } from '../../lib/loyalty';
 
 /** Points paying part of the sale — and the member's card, when redeeming needs it. */
 export interface LoyaltyRedeem { points: number; value: number; card?: string }
-
-/** A card number as the server keeps it: capitals, no spaces or dashes. */
-const cleanCard = (s: string) => s.replace(/[\s-]+/g, '').toUpperCase();
 
 /**
  * The customer and their loyalty points, in the till's payment step: find a
@@ -70,7 +67,8 @@ export default function LoyaltyCheckoutPanel({
 
   const pick = (id: number | null, name: string, scannedCard: string | null = null) => {
     onCustomer(id, name);
-    onRedeem({ points: 0, value: 0 });
+    // The card rides along with the sale: the till keys this panel by customer, so it starts again from `redeem`.
+    onRedeem({ points: 0, value: 0, ...(scannedCard ? { card: scannedCard } : {}) });
     setPointsInput('');
     setCard(scannedCard);
     setCardInput('');
@@ -246,14 +244,16 @@ export default function LoyaltyCheckoutPanel({
  * number issued. A new customer whose phone or email is already on file is
  * offered instead.
  */
-function MemberForm({ existing, onDone, onCancel, inputCls }: {
+export function MemberForm({ existing, initialCard, onDone, onCancel, inputCls }: {
   existing?: { id: number; name: string; phone?: string | null; email?: string | null };
+  /** A card already scanned (a new card at the till), filled in. */
+  initialCard?: string;
   onDone: (id: number, name: string, card: string | null) => void;
   onCancel: () => void;
   inputCls: string;
 }) {
   const [form, setForm] = useState({
-    name: existing?.name ?? '', phone: existing?.phone ?? '', email: existing?.email ?? '', date_of_birth: '', card: '', whatsapp: true,
+    name: existing?.name ?? '', phone: existing?.phone ?? '', email: existing?.email ?? '', date_of_birth: '', card: initialCard ?? '', whatsapp: true,
   });
   const [duplicate, setDuplicate] = useState<{ id: number; name: string } | null>(null);
   const set = (k: 'name' | 'phone' | 'email' | 'date_of_birth' | 'card') => (e: React.ChangeEvent<HTMLInputElement>) => setForm((f) => ({ ...f, [k]: e.target.value }));

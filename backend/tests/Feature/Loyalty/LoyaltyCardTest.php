@@ -35,6 +35,30 @@ class LoyaltyCardTest extends LoyaltyTestCase
             ->assertUnprocessable();
     }
 
+    public function test_scanning_a_card_at_the_till_shows_its_member_and_their_points(): void
+    {
+        $this->settings(['loyalty_programme_name' => 'Mazinyane Rewards', 'loyalty_redemption_enabled' => 'true', 'loyalty_point_value' => '0.05']);
+        $this->customer->update(['loyalty_card_number' => '10011003', 'date_of_birth' => \App\Support\ShopTime::now()->subYears(30)->toDateString()]);
+        $this->sell([[$this->product(55), 1]]);   // joins on this purchase and earns 5 points ($10 → 1)
+        $this->givePoints(20);
+
+        $card = $this->actingAs($this->cashier, 'sanctum')->getJson('/api/loyalty/cards/10011003')->assertOk()->json('data');
+
+        $this->assertSame('Tendai Moyo', $card['name']);
+        $this->assertSame('077 123 4567', $card['phone']);
+        $this->assertSame('10011003', $card['loyalty_card_number']);
+        $this->assertTrue($card['member']);
+        $this->assertSame('Mazinyane Rewards', $card['programme_name']);
+        $this->assertSame(25, (int) $card['loyalty_points']);
+        $this->assertEqualsWithDelta(1.25, $card['balance_value'], 0.001);
+        $this->assertSame(5, $card['lifetime_earned']);
+        $this->assertSame(1, $card['visits']);
+        $this->assertNotNull($card['last_visit']);
+        $this->assertTrue($card['birthday_today']);
+        $this->assertSame(100, $card['next_milestone']);
+        $this->assertSame([['manual', 20], ['sale', 5]], array_map(fn ($t) => [$t['source'], (int) $t['points']], $card['recent']));
+    }
+
     public function test_a_card_number_can_be_issued(): void
     {
         $number = $this->actingAs($this->cashier, 'sanctum')->postJson('/api/loyalty/customers', [

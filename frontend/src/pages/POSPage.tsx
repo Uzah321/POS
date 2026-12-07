@@ -18,7 +18,8 @@ import { usePrinterReconnect } from '../hooks/usePrinterReconnect';
 import PrinterButton from '../components/hardware/PrinterButton';
 import { broadcastCart } from '../lib/hardware/customerDisplay';
 import LoyaltyCheckoutPanel, { type LoyaltyRedeem } from '../components/pos/LoyaltyCheckoutPanel';
-import { loyaltyEnabled, paidWithPoints } from '../lib/loyalty';
+import { cleanCard, looksLikeCard, loyaltyEnabled, paidWithPoints } from '../lib/loyalty';
+import LoyaltyCardDialog from '../components/pos/LoyaltyCardDialog';
 import { useScaleReading, getScaleReading, toKg, ensureScalesAutoConnected, type ScaleDevice } from '../lib/hardware/scale';
 import { db } from '../lib/db';
 import { offlineMutate } from '../lib/offlineMutation';
@@ -295,6 +296,11 @@ export default function POSPage() {
   // stale product list silently missing newly-added PLU codes.
   const handleBarcodeScan = (code: string) => {
     if (!exactCodeMatch(code) && tryAddEmbeddedBarcode(code)) return;
+    // Not a product: a loyalty card shows its member and their points.
+    if (!exactCodeMatch(code) && loyaltyEnabled(storeSettings) && looksLikeCard(code)) {
+      setCardScan({ number: cleanCard(code), notProduct: true });
+      return;
+    }
     setSearch(code);
     searchRef.current?.focus();
     if (hw.barcodeAutoAdd) {
@@ -1258,6 +1264,8 @@ export default function POSPage() {
   // The customer's loyalty points paying part of this sale (Pay window).
   const loyaltyOn = loyaltyEnabled(storeSettings);
   const [loyaltyRedeem, setLoyaltyRedeem] = useState<LoyaltyRedeem>(NO_POINTS);
+  // A loyalty card scanned on the till: its member and points (LoyaltyCardDialog).
+  const [cardScan, setCardScan] = useState<{ number: string; notProduct: boolean } | null>(null);
   const total = cart.total();
   const exchangeRate = activeCurrency?.exchange_rate ?? 1;
   const totalDue = Math.round(total * exchangeRate * 100) / 100;
@@ -1753,6 +1761,7 @@ export default function POSPage() {
           {loyaltyOn && (
             <div className="mb-2">
               <LoyaltyCheckoutPanel
+                key={cart.customerId ?? 0}
                 total={total}
                 branchId={user?.branch?.id ?? null}
                 customerId={cart.customerId}
@@ -2127,6 +2136,18 @@ export default function POSPage() {
     )}
 
     {needsRegisterSelection && <SelectTillModal registers={fiscalRegisters} onSelect={selectRegister} />}
+
+    {cardScan && (
+      <LoyaltyCardDialog
+        key={cardScan.number}
+        number={cardScan.number}
+        notProduct={cardScan.notProduct}
+        currentCustomerId={cart.customerId}
+        format={formatCurrency}
+        onCustomerChosen={(id, name, card) => { cart.setCustomer(id, name); setLoyaltyRedeem({ points: 0, value: 0, card }); }}
+        onClose={() => setCardScan(null)}
+      />
+    )}
     {topbarSlot && createPortal(topbarControls, topbarSlot)}
     </>
   );

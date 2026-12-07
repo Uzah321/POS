@@ -37,6 +37,12 @@ export interface SaleLoyalty {
 
 const on = (v: unknown) => v === true || v === 'true';
 
+/** A loyalty card number as the server keeps it: capitals, no spaces or dashes. */
+export const cleanCard = (s: string): string => s.replace(/[\s-]+/g, '').toUpperCase();
+
+/** Whether a scanned or typed code could be a loyalty card: 4 to 40 letters and digits, with a digit. */
+export const looksLikeCard = (s: string): boolean => /^[A-Z0-9]{4,40}$/.test(cleanCard(s)) && /\d/.test(s);
+
 export function loyaltyEnabled(settings: Record<string, unknown> | null | undefined): boolean {
   return on(settings?.loyalty_enabled);
 }

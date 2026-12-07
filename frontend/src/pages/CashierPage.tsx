@@ -17,7 +17,8 @@ import { db } from '../lib/db';
 import { offlineMutate } from '../lib/offlineMutation';
 import { SaleRefKeeper } from '../lib/saleRef';
 import LoyaltyCheckoutPanel, { type LoyaltyRedeem } from '../components/pos/LoyaltyCheckoutPanel';
-import { loyaltyEnabled, paidWithPoints } from '../lib/loyalty';
+import { cleanCard, looksLikeCard, loyaltyEnabled, paidWithPoints } from '../lib/loyalty';
+import LoyaltyCardDialog from '../components/pos/LoyaltyCardDialog';
 import { effectiveTaxRate } from '../lib/taxSettings';
 import { useServerHealth, isLocalServer } from '../hooks/useServerHealth';
 import { usePrinterReconnect } from '../hooks/usePrinterReconnect';
@@ -54,6 +55,8 @@ export default function CashierPage() {
   const [cashTendered, setCashTendered]       = useState('');
   // The customer's loyalty points paying part of this sale.
   const [loyaltyRedeem, setLoyaltyRedeem]     = useState<LoyaltyRedeem>(NO_POINTS);
+  // A loyalty card scanned on the till: its member and points (LoyaltyCardDialog).
+  const [cardScan, setCardScan]               = useState<{ number: string; notProduct: boolean } | null>(null);
   const [showSearchModal, setShowSearchModal] = useState(false);
   const [showOpenTables, setShowOpenTables]   = useState(false);
   const [showVoidModal, setShowVoidModal]     = useState(false);
@@ -225,6 +228,11 @@ export default function CashierPage() {
     if (product) {
       addProduct(product);
     } else if (!tryAddEmbeddedBarcode(code)) {
+      // Not a product: a loyalty card shows its member and their points.
+      if (loyaltyEnabled(storeSettings) && looksLikeCard(code)) {
+        setCardScan({ number: cleanCard(code), notProduct: true });
+        return;
+      }
       setCodeInput(code);
       codeRef.current?.focus();
     }
@@ -371,8 +379,11 @@ export default function CashierPage() {
     }
 
     // Otherwise fall back to whatever the live name/sku/barcode filter has
-    // already narrowed things down to.
-    if (browseMatches.length === 0) {
+    // already narrowed things down to — or, matching nothing, a loyalty card.
+    if (browseMatches.length === 0 && loyaltyEnabled(storeSettings) && looksLikeCard(q)) {
+      setCodeInput('');
+      setCardScan({ number: cleanCard(q), notProduct: true });
+    } else if (browseMatches.length === 0) {
       toast.error(`"${q}" not found`);
     } else if (browseMatches.length === 1) {
       addProduct(browseMatches[0]);
@@ -1008,6 +1019,7 @@ export default function CashierPage() {
           {loyaltyOn && (
             <div className="bg-white rounded-2xl border border-gray-100 shadow-sm p-2 flex-shrink-0">
               <LoyaltyCheckoutPanel
+                key={cart.customerId ?? 0}
                 total={total}
                 branchId={user?.branch?.id ?? null}
                 customerId={cart.customerId}
@@ -1260,6 +1272,18 @@ Reason (optional):`);
     )}
 
     {needsRegisterSelection && <SelectTillModal registers={fiscalRegisters} onSelect={selectRegister} />}
+
+    {cardScan && (
+      <LoyaltyCardDialog
+        key={cardScan.number}
+        number={cardScan.number}
+        notProduct={cardScan.notProduct}
+        currentCustomerId={cart.customerId}
+        format={formatCurrency}
+        onCustomerChosen={(id, name, card) => { cart.setCustomer(id, name); setLoyaltyRedeem({ points: 0, value: 0, card }); }}
+        onClose={() => { setCardScan(null); setTimeout(() => codeRef.current?.focus(), 40); }}
+      />
+    )}
     </>
   );
 }

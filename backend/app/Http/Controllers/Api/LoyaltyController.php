@@ -40,7 +40,11 @@ class LoyaltyController extends BaseApiController
         ]);
     }
 
-    /** GET /loyalty/cards/{number} — the member holding a card, as the till scans it. */
+    /**
+     * GET /loyalty/cards/{number} — the member holding a card, as the till
+     * scans it: who they are, their points (and what they're worth), how
+     * often they come, whether it's their birthday, and their last few points.
+     */
     public function card(Request $request, string $number): JsonResponse
     {
         $this->mustServeCustomers($request);
@@ -49,8 +53,28 @@ class LoyaltyController extends BaseApiController
             return $this->error('No customer has loyalty card ' . LoyaltyCards::normalize($number) . '.', 404);
         }
         $this->mustReach($request, $customer);
+        $this->loyalty->expireDue($customer->id);
+        $customer->refresh();
 
-        return $this->success($customer->only('id', 'name', 'phone', 'email', 'loyalty_points', 'loyalty_enrolled_at', 'loyalty_card_number'));
+        $settings = $this->loyalty->settings();
+        $totals = $this->loyalty->totals($customer);
+        $sales = \App\Models\Sale::where('customer_id', $customer->id)->whereIn('status', \App\Models\Sale::REVENUE_STATUSES);
+        $lastVisit = (clone $sales)->max('completed_at');
+        $born = $customer->date_of_birth ? Carbon::parse($customer->date_of_birth) : null;
+
+        return $this->success($customer->only('id', 'name', 'phone', 'email', 'loyalty_points', 'loyalty_enrolled_at', 'loyalty_card_number') + [
+            'member' => $customer->isLoyaltyMember(),
+            'programme_name' => $settings->programmeName(),
+            'balance_value' => $settings->redemptionEnabled() ? $this->loyalty->calculator()->value((int) $customer->loyalty_points) : null,
+            'lifetime_earned' => $totals['lifetime_earned'],
+            'lifetime_redeemed' => $totals['lifetime_redeemed'],
+            'visits' => (clone $sales)->count(),
+            'last_visit' => $lastVisit ? Carbon::parse($lastVisit, 'UTC')->toIso8601String() : null,
+            'birthday_today' => $born !== null && $born->format('m-d') === \App\Support\ShopTime::now()->format('m-d'),
+            'next_milestone' => collect($settings->milestones())->first(fn ($m) => $m > $customer->loyalty_points),
+            'recent' => LoyaltyTransaction::where('customer_id', $customer->id)->orderByDesc('id')->limit(5)
+                ->get(['id', 'source', 'points', 'balance_after', 'reference', 'note', 'created_at']),
+        ]);
     }
 
     /** GET /loyalty/cards/new — a card number no one holds, for a card the store will print. */

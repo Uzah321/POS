@@ -98,6 +98,14 @@ class CashByCurrencyTest extends TestCase
         return $this->actingAs($as ?? $this->manager, 'sanctum')->postJson('/api/currency-exchanges', $data + ['cashier_id' => $this->cashier->id]);
     }
 
+    /** The cashier's cash-up, opened first with the manager's password (the factory's). */
+    private function cashUp(array $data)
+    {
+        $pass = $this->actingAs($this->cashier, 'sanctum')->postJson('/api/shift-end/open', ['password' => 'password'])->assertOk()->json('data.pass');
+
+        return $this->actingAs($this->cashier, 'sanctum')->postJson('/api/shift-end', $data + ['manager_pass' => $pass]);
+    }
+
     private function shift(): array
     {
         return $this->actingAs($this->cashier, 'sanctum')->getJson('/api/shift-end/summary')->assertOk()->json('data');
@@ -143,7 +151,7 @@ class CashByCurrencyTest extends TestCase
     {
         $this->trade();
 
-        $this->actingAs($this->cashier, 'sanctum')->postJson('/api/shift-end', ['counts' => ['USD' => 10, 'ZAR' => 90]])->assertCreated();
+        $this->cashUp(['counts' => ['USD' => 10, 'ZAR' => 90]])->assertCreated();
 
         $cashUp = ShiftEnd::sole();
         $zar = $this->line($cashUp->currency_counts, 'ZAR');
@@ -212,7 +220,7 @@ class CashByCurrencyTest extends TestCase
         $this->trade();
         $id = $this->exchange(['from_currency' => 'ZAR', 'from_amount' => 92.5, 'to_currency' => 'USD', 'rate' => 18.5])->json('data.id');
         $this->travel(1)->minutes();
-        $this->actingAs($this->cashier, 'sanctum')->postJson('/api/shift-end', ['counts' => ['USD' => 15]])->assertCreated();
+        $this->cashUp(['counts' => ['USD' => 15]])->assertCreated();
 
         $this->actingAs($this->manager, 'sanctum')->postJson("/api/currency-exchanges/{$id}/void", ['reason' => 'Late'])->assertUnprocessable();
     }
@@ -234,7 +242,7 @@ class CashByCurrencyTest extends TestCase
         $this->sell($this->five, 'cash', 'ZAR', 18.5);
         Currency::where('code', 'ZAR')->update(['exchange_rate' => 20]);
 
-        $this->actingAs($this->cashier, 'sanctum')->postJson('/api/shift-end', ['counts' => ['ZAR' => 92.5]])->assertCreated();
+        $this->cashUp(['counts' => ['ZAR' => 92.5]])->assertCreated();
 
         $cashUp = ShiftEnd::sole();
         $this->assertEqualsWithDelta(0, (float) $cashUp->variance, 0.000001);
@@ -265,7 +273,7 @@ class CashByCurrencyTest extends TestCase
     public function test_a_cash_up_is_approved_and_reopened_only_with_permission(): void
     {
         $this->trade();
-        $id = $this->actingAs($this->cashier, 'sanctum')->postJson('/api/shift-end', ['counts' => ['USD' => 10, 'ZAR' => 90]])->json('data.id');
+        $id = $this->cashUp(['counts' => ['USD' => 10, 'ZAR' => 90]])->json('data.id');
 
         $this->actingAs($this->cashier, 'sanctum')->patchJson("/api/shift-end/{$id}/approve")->assertForbidden();
         $this->actingAs($this->manager, 'sanctum')->patchJson("/api/shift-end/{$id}/approve")->assertOk();

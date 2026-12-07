@@ -268,6 +268,8 @@ Route::middleware(['auth:sanctum', 'license'])->group(function () {
     // Shift End (Cashup)
     Route::get('/shift-end/summary', [\App\Http\Controllers\Api\ShiftEndController::class, 'summary']);
     Route::get('/shift-end', [\App\Http\Controllers\Api\ShiftEndController::class, 'index']);
+    // A manager's password, typed on a cashier's till, opens that cashier's cash-up (a few tries a minute).
+    Route::post('/shift-end/open', [\App\Http\Controllers\Api\ShiftEndController::class, 'open'])->middleware('throttle:6,1');
     Route::post('/shift-end', [\App\Http\Controllers\Api\ShiftEndController::class, 'store']);
     Route::patch('/shift-end/{shiftEnd}/approve', [\App\Http\Controllers\Api\ShiftEndController::class, 'approve']);
     Route::patch('/shift-end/{shiftEnd}/reject', [\App\Http\Controllers\Api\ShiftEndController::class, 'reject']);

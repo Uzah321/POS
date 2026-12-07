@@ -174,7 +174,10 @@ class ExpensePaymentTest extends TestCase
     {
         $this->sellForCash(50);
         $id = $this->record(['amount' => 5, 'paid_from' => 'till'], $this->cashier)->json('data.id');
-        $this->actingAs($this->cashier, 'sanctum')->postJson('/api/shift-end', ['counts' => ['USD' => 45]])->assertCreated();
+        // A manager opens the cashier's cash-up with their password (the factory's).
+        tap(User::factory()->create(['branch_id' => $this->branch->id, 'name' => 'Chipo']))->assignRole(Role::firstOrCreate(['name' => 'manager', 'guard_name' => 'web']));
+        $pass = $this->actingAs($this->cashier, 'sanctum')->postJson('/api/shift-end/open', ['password' => 'password'])->assertOk()->json('data.pass');
+        $this->actingAs($this->cashier, 'sanctum')->postJson('/api/shift-end', ['counts' => ['USD' => 45], 'manager_pass' => $pass])->assertCreated();
 
         $this->actingAs($this->cashier, 'sanctum')->postJson("/api/expenses/{$id}/unpay")->assertUnprocessable()->assertJsonValidationErrors('paid_from');
         $this->actingAs($this->cashier, 'sanctum')->deleteJson("/api/expenses/{$id}")->assertUnprocessable();

@@ -122,9 +122,10 @@ export default function App() {
             {/* Front of house like the POS — cashiers seat sit-in orders here, so it's outside StaffOnlyRoute */}
             {/* Tables opens each table's order on the Advanced POS, so it goes with it */}
             <Route path="/tables" element={<LayoutWrapper><RequirePermission perm="use_advanced_pos" strict><TablesPage /></RequirePermission></LayoutWrapper>} />
+            {/* Cashup: a cashier's opens once a manager enters their password there (ShiftEndPage), so it's outside StaffOnlyRoute too */}
+            <Route path="/shift-end" element={<LayoutWrapper><ShiftEndPage /></LayoutWrapper>} />
             <Route element={<StaffOnlyRoute />}>
               <Route path="/ecocash" element={<LayoutWrapper><EcocashPage /></LayoutWrapper>} />
-              <Route path="/shift-end" element={<LayoutWrapper><ShiftEndPage /></LayoutWrapper>} />
               <Route path="/" element={<RequirePermission perm="view_dashboard"><LayoutWrapper><DashboardPage /></LayoutWrapper></RequirePermission>} />
               <Route path="/orders" element={<RequirePermission perm="view_sales"><LayoutWrapper><OrdersPage /></LayoutWrapper></RequirePermission>} />
               <Route path="/sales" element={<RequirePermission perm="view_sales"><LayoutWrapper><SalesPage /></LayoutWrapper></RequirePermission>} />

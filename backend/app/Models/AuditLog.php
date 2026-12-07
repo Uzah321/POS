@@ -161,6 +161,8 @@ class AuditLog extends Model
         switch ($this->event) {
             case 'login':   return 'User logged in';
             case 'logout':  return 'User logged out';
+            case 'cash_up_opened':  return 'Cash-up opened with ' . ($this->val('manager') ?? 'a manager') . "'s password";
+            case 'cash_up_refused': return 'Wrong manager password when opening a cash-up';
             case 'created': return $this->describeCreated($class, $label, $items);
             case 'deleted':
                 $stock = $this->val('stock_on_hand');

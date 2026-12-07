@@ -10,8 +10,9 @@ import { useCurrencyStore } from '../stores/currencyStore';
 import RowActionsMenu from '../components/ui/RowActionsMenu';
 import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
-import { ArrowLeftRight, Download, Eye, Loader2, Pencil, RotateCcw, Trash2, X } from 'lucide-react';
+import { ArrowLeftRight, Download, Eye, KeyRound, Loader2, LockOpen, Pencil, RotateCcw, Trash2, X } from 'lucide-react';
 import { ConfirmCountDialog, CurrencyCount, ExchangeList, PaymentsByCurrency } from '../components/cash/CashByCurrency';
+import { frontOfHousePath } from '../lib/landing';
 import {
   type Counts, type CurrencyLine, type ExchangeRow, type PaymentByCurrency, countsPayload, inCurrency, ratesNote, totals, withCounts,
 } from '../lib/cashByCurrency';
@@ -55,6 +56,8 @@ interface ShiftEndRecord {
   status: string;
   notes: string | null;
   currency_counts?: CurrencyLine[] | null;
+  /** The manager whose password opened a cashier's cash-up. */
+  opened_by?: { name: string } | number | null;
   approved_at?: string | null;
   approved_by?: { name: string } | number | null;
   reopened_at?: string | null;
@@ -70,6 +73,86 @@ const errorText = (e: unknown, fallback: string) => {
   return Object.values(data?.errors ?? {})[0]?.[0] || data?.message || fallback;
 };
 const personName = (p: { name: string } | number | null | undefined) => (p && typeof p === 'object' ? p.name : null);
+
+/** A manager's password opened this cashier's cash-up: who, and the pass that goes in with the count. */
+interface CashUpOpening { manager: string; pass: string }
+
+/**
+ * Typed text hidden as dots without being a password box, where the browser
+ * can: a password box makes the browser offer to save the manager's password
+ * on the cashier's till, for anyone there to fill in later.
+ */
+const DOTS = typeof CSS !== 'undefined' && CSS.supports?.('-webkit-text-security', 'disc');
+
+/** A cashier's cash-up opens once a manager has entered their password on the till (POST /shift-end/open). */
+function ManagerPasswordGate({ onOpened }: { onOpened: (opening: CashUpOpening) => void }) {
+  const user = useAuthStore((s) => s.user);
+  const [password, setPassword] = useState('');
+  const [error, setError] = useState('');
+  const open = useMutation({
+    mutationFn: () => api.post('/shift-end/open', { password }).then((r) => r.data.data as { manager: { name: string }; pass: string }),
+    onSuccess: (d) => {
+      setPassword('');
+      toast.success(`Cash-up opened by ${d.manager.name}`);
+      onOpened({ manager: d.manager.name, pass: d.pass });
+    },
+    onError: (e) => {
+      setPassword('');
+      const status = (e as { response?: { status?: number } }).response?.status;
+      setError(
+        !status ? "Can't reach the server, where the manager's password is checked. Check the connection and try again."
+          : status === 429 ? 'Too many tries. Wait a minute, then try again.'
+          : errorText(e, "That password didn't work."),
+      );
+    },
+  });
+  const submit = () => { if (password && !open.isPending) open.mutate(); };
+
+  return (
+    <div className="w-full max-w-md mx-auto mt-8 sm:mt-16">
+      <div className="bg-white rounded-lg border border-gray-200 shadow-sm p-6 sm:p-8 space-y-5">
+        <div className="text-center">
+          <div className="w-14 h-14 mx-auto rounded-full bg-amber-50 flex items-center justify-center">
+            <KeyRound size={26} className="text-amber-600" />
+          </div>
+          <h1 className="mt-4 text-xl font-bold text-gray-900">Cashup</h1>
+          <p className="mt-1 text-sm text-gray-500">A manager needs to enter their password to open your cash-up{user?.name ? `, ${user.name}` : ''}.</p>
+        </div>
+        <div>
+          <label htmlFor="manager-password" className="block text-sm font-medium text-gray-700 mb-1">Manager's password</label>
+          <input
+            id="manager-password"
+            type={DOTS ? 'text' : 'password'}
+            style={DOTS ? ({ WebkitTextSecurity: 'disc' } as React.CSSProperties) : undefined}
+            autoComplete="off"
+            autoCorrect="off"
+            autoCapitalize="off"
+            spellCheck={false}
+            data-lpignore="true"
+            data-1p-ignore
+            autoFocus
+            value={password}
+            onChange={(e) => { setPassword(e.target.value); setError(''); }}
+            onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); submit(); } }}
+            aria-invalid={!!error}
+            aria-describedby={error ? 'manager-password-error' : undefined}
+            className="w-full border border-gray-300 rounded-lg px-3 py-2.5 text-base focus:ring-2 focus:ring-blue-500 focus:outline-none"
+          />
+          {error && <p id="manager-password-error" role="alert" className="mt-1.5 text-sm text-red-600">{error}</p>}
+        </div>
+        <button
+          type="button"
+          onClick={submit}
+          disabled={!password || open.isPending}
+          className="w-full flex items-center justify-center gap-2 bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white font-semibold py-3 rounded-lg text-sm transition-colors"
+        >
+          {open.isPending ? <Loader2 size={16} className="animate-spin" /> : <LockOpen size={16} />} Open cash-up
+        </button>
+        {user && <Link to={frontOfHousePath(user)} className="block text-center text-sm text-gray-500 hover:text-gray-700">Back to the till</Link>}
+      </div>
+    </div>
+  );
+}
 
 const METHOD_LABEL: Record<string, string> = {
   cash: 'Cash',
@@ -95,6 +178,11 @@ export default function ShiftEndPage() {
   const isManager = hasRole('admin') || hasRole('manager') || canApprove;
   const canExchange = hasRole('admin') || hasPermission('convert_currency');
   const baseSymbol = currencies.find((c) => c.code === 'USD')?.symbol ?? '$';
+  // A cashier's cash-up is opened by a manager's password; it closes again
+  // once submitted, or on leaving the page. A manager's own needs none.
+  const needsManager = isCashier && !isManager;
+  const [opening, setOpening] = useState<CashUpOpening | null>(null);
+  const unlocked = !needsManager || !!opening;
 
   const [counts, setCounts] = useState<Counts>({});
   const [notes, setNotes] = useState('');
@@ -156,7 +244,7 @@ export default function ShiftEndPage() {
         } as ShiftSummary;
       }
     },
-    enabled: isCashier,
+    enabled: isCashier && unlocked,
     refetchInterval: 30000, // auto-refresh every 30s
   });
 
@@ -171,6 +259,7 @@ export default function ShiftEndPage() {
   const { data: historyData } = useQuery({
     queryKey: ['shift-history'],
     queryFn: () => api.get('/shift-end').then(r => r.data.data),
+    enabled: unlocked,
   });
 
   const history: ShiftEndRecord[] = Array.isArray(historyData)
@@ -180,13 +269,14 @@ export default function ShiftEndPage() {
   const refreshHistory = () => qc.invalidateQueries({ queryKey: ['shift-history'] });
 
   const submitMutation = useMutation({
-    mutationFn: (data: { counts: Record<string, number>; notes: string }) => offlineMutate(() => api.post('/shift-end', data), 'shift_end', 'create', { _url: '/shift-end', _method: 'POST', ...data }),
+    mutationFn: (data: { counts: Record<string, number>; notes: string; manager_pass?: string }) => offlineMutate(() => api.post('/shift-end', data), 'shift_end', 'create', { _url: '/shift-end', _method: 'POST', ...data }),
     onSuccess: (result) => {
       if (result.offline) toast.success('Shift end saved offline - will sync when server is back');
       else { qc.invalidateQueries({ queryKey: ['shift-summary'] }); refreshHistory(); qc.invalidateQueries({ queryKey: ['my-sales'] }); }
       setConfirming(false);
       setCounts({});
       setNotes('');
+      setOpening(null);
       setSubmitted(true);
     },
     onError: (e) => toast.error(errorText(e, 'Failed to submit. Please try again.')),
@@ -366,14 +456,17 @@ export default function ShiftEndPage() {
         <h2 className="text-xl font-bold text-gray-900 mb-2">Shift Closed!</h2>
         <p className="text-gray-500 text-sm mb-6">Your shift has been submitted and is awaiting manager approval.</p>
         <button
-          onClick={() => { setSubmitted(false); refetchSummary(); }}
+          onClick={() => { setSubmitted(false); if (unlocked) refetchSummary(); }}
           className="bg-blue-600 hover:bg-blue-700 text-white text-sm font-medium px-6 py-2 rounded-lg"
         >
           Start New Shift
         </button>
+        {user && <Link to={frontOfHousePath(user)} className="mt-4 block text-sm text-gray-500 hover:text-gray-700">Back to the till</Link>}
       </div>
     );
   }
+
+  if (!unlocked) return <ManagerPasswordGate onOpened={setOpening} />;
 
   const varianceCell = (v: number | string) => (
     <span className={Number(v) >= 0 ? 'text-green-600' : 'text-red-600'}>{Number(v) >= 0 ? '+' : ''}{format(Number(v))}</span>
@@ -387,7 +480,7 @@ export default function ShiftEndPage() {
           <h1 className="text-2xl font-bold text-gray-900">Shift End</h1>
           <p className="text-gray-500 text-sm mt-0.5">
             {isCashier
-              ? `Close your shift and count your cash, currency by currency — ${user?.name ?? ''}`
+              ? `Close your shift and count your cash, currency by currency — ${user?.name ?? ''}${opening ? ` · opened by ${opening.manager}` : ''}`
               : 'Manage and approve cashier shift closures'}
           </p>
         </div>
@@ -641,6 +734,7 @@ export default function ShiftEndPage() {
                       </td>
                       <td className="px-4 py-3 text-gray-500 text-xs">
                         {new Date(s.shift_end).toLocaleString([], { dateStyle: 'short', timeStyle: 'short' })}
+                        {personName(s.opened_by) && <span className="block text-gray-400">Opened by {personName(s.opened_by)}</span>}
                         {s.reopened_at && <span className="block text-amber-700">Reopened</span>}
                       </td>
                       <td className="px-4 py-3 text-right">{format(Number(s.total_sales))}</td>
@@ -690,7 +784,7 @@ export default function ShiftEndPage() {
           confirmLabel="Submit cash-up"
           busy={submitMutation.isPending}
           onCancel={() => setConfirming(false)}
-          onConfirm={() => submitMutation.mutate({ counts: countsPayload(drawer, counts), notes })}
+          onConfirm={() => submitMutation.mutate({ counts: countsPayload(drawer, counts), notes, ...(opening ? { manager_pass: opening.pass } : {}) })}
         />
       )}
       {viewing && <CashUpDetails record={viewing} baseSymbol={baseSymbol} format={format} onClose={() => setViewing(null)} />}
@@ -728,6 +822,7 @@ function CashUpDetails({ record: s, baseSymbol, format, onClose }: { record: Shi
           )}
           <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5 text-gray-700">
             <dt className="text-gray-500">Status</dt><dd className="capitalize">{s.status}</dd>
+            {personName(s.opened_by) && <><dt className="text-gray-500">Opened by</dt><dd>{personName(s.opened_by)} (manager's password)</dd></>}
             {s.approved_at && <><dt className="text-gray-500">{s.status === 'rejected' ? 'Rejected' : 'Approved'}</dt><dd>{personName(s.approved_by) ?? '—'}, {new Date(s.approved_at).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })}</dd></>}
             {s.reopened_at && <><dt className="text-gray-500">Reopened</dt><dd>{personName(s.reopened_by) ?? '—'}, {new Date(s.reopened_at).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })} — “{s.reopen_reason}”</dd></>}
             {s.notes && <><dt className="text-gray-500">Notes</dt><dd>{s.notes}</dd></>}

@@ -11,6 +11,8 @@ const ACTION_COLORS: Record<string, string> = {
   deleted: 'bg-red-100 text-red-700',
   login: 'bg-purple-100 text-purple-700',
   logout: 'bg-gray-100 text-gray-600',
+  cash_up_opened: 'bg-amber-100 text-amber-700',
+  cash_up_refused: 'bg-red-100 text-red-700',
 };
 
 const SKIP_FIELDS = new Set(['updated_at', 'created_at', 'slug', 'password', 'remember_token', 'items', '_refs', 'id']);
@@ -180,7 +182,7 @@ function LogRow({ log }: { log: any }) {
         </td>
         <td className="px-4 py-3 text-sm font-medium">{log.user?.name ?? 'System'}</td>
         <td className="px-4 py-3">
-          <span className={`px-2 py-0.5 rounded-full text-xs font-medium capitalize ${ACTION_COLORS[log.action] ?? 'bg-gray-100 text-gray-600'}`}>{log.action}</span>
+          <span className={`px-2 py-0.5 rounded-full text-xs font-medium capitalize ${ACTION_COLORS[log.action] ?? 'bg-gray-100 text-gray-600'}`}>{String(log.action ?? '').replace(/_/g, ' ')}</span>
         </td>
         <td className="px-4 py-3 text-xs text-gray-600 max-w-2xl">
           <div className="flex items-start gap-1">
@@ -354,6 +356,8 @@ export default function AuditLogPage() {
           <option value="deleted">Deleted</option>
           <option value="login">Login</option>
           <option value="logout">Logout</option>
+          <option value="cash_up_opened">Cash-up opened by a manager</option>
+          <option value="cash_up_refused">Wrong manager password</option>
         </select>
         <select
           value={model}

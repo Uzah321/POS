@@ -10,7 +10,7 @@ class ShiftEnd extends Model
     protected $table = 'shift_ends';
 
     protected $fillable = [
-        'branch_id', 'user_id', 'shift_start', 'shift_end',
+        'branch_id', 'user_id', 'opened_by', 'shift_start', 'shift_end',
         'total_sales', 'cash_sales', 'card_sales', 'mobile_money_sales', 'other_sales',
         'total_transactions', 'declared_cash', 'expected_cash', 'variance', 'currency_counts',
         'notes', 'status', 'approved_by', 'approved_at', 'reopened_by', 'reopened_at', 'reopen_reason',
@@ -35,6 +35,8 @@ class ShiftEnd extends Model
     ];
 
     public function reopenedBy(): BelongsTo { return $this->belongsTo(User::class, 'reopened_by'); }
+    /** The manager whose password opened a cashier's cash-up. */
+    public function openedBy(): BelongsTo { return $this->belongsTo(User::class, 'opened_by'); }
 
     public function branch(): BelongsTo { return $this->belongsTo(Branch::class); }
     public function user(): BelongsTo   { return $this->belongsTo(User::class); }

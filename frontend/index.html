@@ -12,10 +12,14 @@
       // laid out 1280px wide and scaled to fit. A screen whose shortest side is
       // 520 CSS px or more is a tablet (Galaxy Tab A11 8.7" is ~600; the largest
       // phones are ~480). Desktop browsers and Electron ignore the viewport tag.
+      // The "Scan to rate us" page (/rate) is for customers' own phones and
+      // tablets: their own width, and zoom allowed.
       (function () {
         var tablet = Math.min(screen.width, screen.height) >= 520;
         document.documentElement.dataset.device = tablet ? 'tablet' : 'phone';
-        if (tablet) {
+        if (/^\/rate(\/|$)/.test(location.pathname)) {
+          document.querySelector('meta[name="viewport"]').setAttribute('content', 'width=device-width, initial-scale=1');
+        } else if (tablet) {
           document.querySelector('meta[name="viewport"]').setAttribute('content', 'width=1280, user-scalable=no');
         }
       })();

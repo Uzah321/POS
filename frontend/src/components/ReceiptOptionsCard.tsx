@@ -2,6 +2,7 @@ import { useMemo } from 'react';
 import { Receipt } from 'lucide-react';
 import { buildReceiptHtml, companyDetails, type ReceiptData } from '../lib/hardware/printer';
 import { RECEIPT_OPTIONS, ZIMRA_REQUIRED, type ReceiptOption, type ReceiptShow } from '../lib/receiptOptions';
+import { receiptRate } from '../lib/feedback';
 
 const GROUPS: ReceiptOption['group'][] = ['Top of the receipt', 'Sale details', 'Totals & tax', 'Bottom of the receipt'];
 
@@ -60,6 +61,8 @@ export default function ReceiptOptionsCard({ values, show, onShowChange, onFoote
       fiscalDay: values.fiscal_day || undefined,
       recGn: values.fiscal_rec_gn || undefined,
       rec68: values.fiscal_rec_68 || undefined,
+      // Settings > Customer Feedback's "Scan to rate us", when it's on.
+      rate: receiptRate(values, { reference: 'INV-0001', feedback_token: 'preview' }),
     };
     return buildReceiptHtml(sample);
   }, [values, show, userName, taxEnabled]);

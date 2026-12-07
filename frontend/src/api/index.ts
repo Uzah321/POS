@@ -171,6 +171,49 @@ export const reportsApi = {
   discountsVoids: (params?: object) => api.get('/reports/discounts-voids', { params }),
 };
 
+/** A product on the "Scan to rate us" page. */
+export interface FeedbackProduct {
+  id: number;
+  name: string;
+  image: string | null;
+  price: number;
+  per_kg: boolean;
+  category: string | null;
+}
+
+/** What the rating page (/rate) shows — GET /feedback/page. */
+export interface FeedbackPage {
+  business: { name: string; logo: string | null; branch: string | null; address: string | null; phone: string | null };
+  heading: string;
+  intro: string | null;
+  accent: string;
+  tags: string[];
+  currency_symbol: string;
+  products: FeedbackProduct[];
+  /** The receipt the link came from, when it names one. */
+  receipt: { date: string; rated: boolean } | null;
+}
+
+export interface FeedbackSubmission {
+  ref?: string;
+  t?: string;
+  rating: number;
+  tags?: string[];
+  comment?: string;
+  name?: string;
+  phone?: string;
+  products?: { id: number; rating: number }[];
+}
+
+/** "Scan to rate us": the public page's reads and posts, and Reports > Customer Feedback. */
+export const feedbackApi = {
+  page: (params: { ref?: string; t?: string }) => api.get('/feedback/page', { params }),
+  submit: (data: FeedbackSubmission) => api.post('/feedback', data),
+  /** { days?, rating?, page?, branch_id? } */
+  list: (params?: object) => api.get('/feedback', { params }),
+  remove: (id: number) => api.delete(`/feedback/${id}`),
+};
+
 export const weighingScalesApi = {
   list: () => api.get('/weighing-scales'),
   create: (data: object) => api.post('/weighing-scales', data),

@@ -1,0 +1,197 @@
+import { useMemo, useState } from 'react';
+import { useQuery } from '@tanstack/react-query';
+import { ArrowUp, Copy, ExternalLink, Image as ImageIcon, Loader2, Search, Star, X } from 'lucide-react';
+import toast from 'react-hot-toast';
+import { Field, Section, ToggleRow } from './SettingsUI';
+import { field, isOn } from './settingsValues';
+import { fetchAllProducts } from '../../lib/productSearch';
+import { useAuthStore } from '../../stores/authStore';
+import {
+  FEEDBACK_ACCENT, FEEDBACK_ACCENTS, FEEDBACK_CTA, FEEDBACK_HEADING, FEEDBACK_MAX_PRODUCTS,
+  chosenProductIds, feedbackLink, isLocalSite, publicSiteOrigin, receiptRate,
+} from '../../lib/feedback';
+import { buildRatePreviewHtml } from '../../lib/hardware/printer';
+
+interface PickProduct { id: number; name: string; image?: string | null; selling_price?: string | number }
+
+/**
+ * Settings > Customer Feedback: "Scan to rate us" — the QR code at the bottom
+ * of every receipt, and the rating page it opens (/rate). Held with the other
+ * settings until Save Changes.
+ */
+export default function FeedbackSettingsTab({ values, edit }: {
+  values: Record<string, string>;
+  edit: (changes: Record<string, string | boolean>) => void;
+}) {
+  const user = useAuthStore((s) => s.user);
+  const on = isOn(values.feedback_enabled);
+  const accent = values.feedback_accent || FEEDBACK_ACCENT;
+  const link = feedbackLink(values);
+  const local = !(values.feedback_site ?? '').trim() && isLocalSite(publicSiteOrigin());
+  const chosen = chosenProductIds(values);
+  const [search, setSearch] = useState('');
+
+  const preview = useMemo(
+    () => buildRatePreviewHtml(receiptRate({ ...values, feedback_enabled: 'true' }, { reference: 'INV-0001', feedback_token: 'preview' })!),
+    [values],
+  );
+
+  const { data: products = [], isLoading } = useQuery<PickProduct[]>({
+    queryKey: ['feedback-products', user?.branch?.id],
+    queryFn: () => fetchAllProducts({ is_active: 1, branch_id: user?.branch?.id }),
+    enabled: on,
+    staleTime: 5 * 60 * 1000,
+  });
+  const byId = useMemo(() => new Map(products.map((p) => [p.id, p])), [products]);
+  const term = search.trim().toLowerCase();
+  const matches = term
+    ? products.filter((p) => !chosen.includes(p.id) && p.name.toLowerCase().includes(term)).slice(0, 8)
+    : [];
+  const setChosen = (ids: number[]) => edit({ feedback_products: JSON.stringify(ids) });
+
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(link);
+      toast.success('Link copied');
+    } catch {
+      toast.error('Could not copy — select the link and copy it');
+    }
+  };
+
+  return (
+    <Section icon={Star} title="Customer Feedback" bodyClassName="px-6 py-2">
+      <ToggleRow
+        label="Scan to rate us"
+        description="Print a QR code at the bottom of every receipt. Customers scan it with their phone to rate their visit and your best products, and leave a comment. Read what they say in Reports › Customer Feedback."
+        checked={on}
+        onChange={(v) => edit({ feedback_enabled: v })}
+      />
+
+      {on && (
+        <div className="space-y-6 py-5">
+          <div className="grid grid-cols-1 gap-6 lg:grid-cols-[1fr_auto]">
+            <div className="min-w-0 space-y-4">
+              <Field label="Receipt heading">
+                <input value={values.feedback_heading ?? ''} onChange={(e) => edit({ feedback_heading: e.target.value })} maxLength={60} placeholder={FEEDBACK_HEADING} className={field} />
+              </Field>
+              <Field label="Button text">
+                <input value={values.feedback_cta ?? ''} onChange={(e) => edit({ feedback_cta: e.target.value })} maxLength={30} placeholder={FEEDBACK_CTA} className={field} />
+              </Field>
+              <Field label="Welcome message on the page" help="Shown under the stars. Optional.">
+                <textarea value={values.feedback_intro ?? ''} onChange={(e) => edit({ feedback_intro: e.target.value })} maxLength={200} rows={2} placeholder="Thank you for shopping with us! It only takes 30 seconds." className={`${field} resize-none`} />
+              </Field>
+              <Field label="Page colour" help="The rating page's colour. The receipt prints in black.">
+                <div className="flex flex-wrap items-center gap-2">
+                  {FEEDBACK_ACCENTS.map((c) => (
+                    <button
+                      key={c.value}
+                      type="button"
+                      title={c.name}
+                      aria-label={c.name}
+                      aria-pressed={accent === c.value}
+                      onClick={() => edit({ feedback_accent: c.value })}
+                      className={`h-8 w-8 ${accent === c.value ? 'ring-2 ring-gray-900 ring-offset-2' : ''}`}
+                      style={{ backgroundColor: c.value }}
+                    />
+                  ))}
+                  <input type="color" value={accent} onChange={(e) => edit({ feedback_accent: e.target.value })} aria-label="Another colour" className="h-8 w-12 cursor-pointer p-0.5" />
+                </div>
+              </Field>
+            </div>
+
+            <div>
+              <p className="mb-1 text-xs font-bold uppercase tracking-widest text-gray-400">On the receipt</p>
+              <div className="rounded-md bg-gray-50 p-2">
+                <iframe title="Scan to rate us preview" srcDoc={preview} className="mx-auto block bg-white" style={{ width: 320, height: 300, border: 0 }} />
+              </div>
+            </div>
+          </div>
+
+          <div>
+            <p className="text-sm font-semibold text-gray-700">The rating page</p>
+            <div className="mt-1.5 flex flex-wrap items-center gap-2">
+              <code className="min-w-0 flex-1 truncate bg-gray-50 px-3 py-2 text-sm text-gray-700">{link}</code>
+              <button type="button" onClick={copy} className="flex h-9 items-center gap-1.5 bg-gray-100 px-3 text-xs font-semibold text-gray-700 hover:bg-gray-200">
+                <Copy size={13} /> Copy
+              </button>
+              <a href={link} target="_blank" rel="noreferrer" className="flex h-9 items-center gap-1.5 bg-blue-600 px-3 text-xs font-semibold text-white hover:bg-blue-700">
+                <ExternalLink size={13} /> Open
+              </a>
+            </div>
+            <p className="mt-1 text-xs text-gray-400">Each receipt's QR code adds its own receipt number to this link, so each receipt is rated once. Save Changes before opening it.</p>
+            {local && (
+              <p className="mt-2 border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
+                This till runs on its own server ({publicSiteOrigin()}), which customers' phones can't reach. Enter your online Core address below.
+              </p>
+            )}
+            <div className="mt-3 max-w-md">
+              <Field label="Page address" help="Leave blank to use this Core site's address.">
+                <input value={values.feedback_site ?? ''} onChange={(e) => edit({ feedback_site: e.target.value })} placeholder={publicSiteOrigin()} className={field} />
+              </Field>
+            </div>
+          </div>
+
+          <div>
+            <p className="text-sm font-semibold text-gray-700">Products on the rating page</p>
+            <p className="mt-0.5 text-xs text-gray-400">
+              Pick up to {FEEDBACK_MAX_PRODUCTS}, in the order to show them. Leave it empty to show your best sellers of the last 60 days that have a picture.
+            </p>
+            {chosen.length > 0 && (
+              <ul className="mt-3 divide-y divide-gray-50">
+                {chosen.map((id, i) => {
+                  const p = byId.get(id);
+                  return (
+                    <li key={id} className="flex items-center gap-3 py-2">
+                      <div className="flex h-10 w-10 flex-shrink-0 items-center justify-center overflow-hidden bg-gray-50">
+                        {p?.image ? <img src={p.image} alt="" className="h-full w-full object-contain" /> : <ImageIcon size={16} className="text-gray-300" />}
+                      </div>
+                      <div className="min-w-0 flex-1">
+                        <p className="truncate text-sm font-medium text-gray-800">{p?.name ?? (isLoading ? 'Loading…' : `Product #${id}`)}</p>
+                        {p && !p.image && <p className="text-xs text-amber-700">No picture — add one on its product page.</p>}
+                      </div>
+                      {i > 0 && (
+                        <button type="button" title="Move up" aria-label="Move up" onClick={() => setChosen([...chosen.slice(0, i - 1), id, chosen[i - 1], ...chosen.slice(i + 1)])} className="p-1.5 text-gray-400 hover:text-gray-700">
+                          <ArrowUp size={15} />
+                        </button>
+                      )}
+                      <button type="button" title="Remove" aria-label="Remove" onClick={() => setChosen(chosen.filter((x) => x !== id))} className="p-1.5 text-gray-400 hover:text-red-600">
+                        <X size={15} />
+                      </button>
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+            {chosen.length < FEEDBACK_MAX_PRODUCTS && (
+              <div className="relative mt-3 max-w-md">
+                <Search size={15} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
+                <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search products to add…" className={`${field} pl-9`} />
+                {term && (
+                  <div className="absolute z-10 mt-1 w-full bg-white shadow-lg">
+                    {isLoading ? (
+                      <p className="flex items-center gap-2 px-3 py-2 text-sm text-gray-400"><Loader2 size={13} className="animate-spin" /> Loading products…</p>
+                    ) : matches.length === 0 ? (
+                      <p className="px-3 py-2 text-sm text-gray-400">No product matches.</p>
+                    ) : matches.map((p) => (
+                      <button
+                        key={p.id}
+                        type="button"
+                        onClick={() => { setChosen([...chosen, p.id]); setSearch(''); }}
+                        className="flex w-full items-center gap-3 px-3 py-2 text-left text-sm hover:bg-gray-50"
+                      >
+                        <span className="flex h-8 w-8 flex-shrink-0 items-center justify-center overflow-hidden bg-gray-50">
+                          {p.image ? <img src={p.image} alt="" className="h-full w-full object-contain" /> : <ImageIcon size={14} className="text-gray-300" />}
+                        </span>
+                        <span className="truncate">{p.name}</span>
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+    </Section>
+  );
+}

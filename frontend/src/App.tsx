@@ -64,6 +64,7 @@ const BranchComparisonPage     = lazy(() => import('./pages/BranchComparisonPage
 const LicensePage              = lazy(() => import('./pages/LicensePage'));
 const StockProductionPage      = lazy(() => import('./pages/StockProductionPage'));
 const BarcodeLabelsPage        = lazy(() => import('./pages/BarcodeLabelsPage'));
+const RatePage                 = lazy(() => import('./pages/RatePage'));
 
 function RouteFallback() {
   return (
@@ -109,6 +110,9 @@ export default function App() {
           <Route path="/customer-display" element={<CustomerDisplayPage />} />
           <Route path="/kitchen" element={<KitchenDisplayPage />} />
           <Route path="/queue" element={<QueueDisplayPage />} />
+          {/* "Scan to rate us" — the receipt's QR code, opened on a customer's own phone */}
+          <Route path="/rate" element={<RatePage />} />
+          <Route path="/rate/:ref/:token" element={<RatePage />} />
           <Route element={<ProtectedRoute />}>
             {/* Front of House / Back of House choice right after sign-in */}
             <Route path="/start" element={<StartPage />} />

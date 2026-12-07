@@ -3,8 +3,9 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { settingsApi } from '../api';
 import {
   Loader2, Save, Building2, ShoppingCart, Package, Landmark, Barcode, Scale, Image as ImageIcon, Trash2, Percent, Receipt as ReceiptIcon,
-  Gift, Mail, MessageCircle,
+  Gift, Mail, MessageCircle, Star,
 } from 'lucide-react';
+import FeedbackSettingsTab from '../components/settings/FeedbackSettingsTab';
 import { Section, ToggleRow } from '../components/settings/SettingsUI';
 import { field, isNotOff, isOn } from '../components/settings/settingsValues';
 import LoyaltySettingsTab from '../components/settings/LoyaltySettingsTab';
@@ -28,7 +29,7 @@ import {
 
 // The page's tabs. Their key is also the #hash that opens one
 // (Hardware links to /settings#receipts).
-const SETTINGS_TABS = ['business', 'tax', 'register', 'inventory', 'receipts', 'barcodes', 'loyalty', 'whatsapp', 'email'] as const;
+const SETTINGS_TABS = ['business', 'tax', 'register', 'inventory', 'receipts', 'feedback', 'barcodes', 'loyalty', 'whatsapp', 'email'] as const;
 type SettingsTab = typeof SETTINGS_TABS[number];
 
 /** The tab a setting is changed on, to mark tabs with changes not saved yet. */
@@ -39,6 +40,7 @@ function tabOf(key: string): SettingsTab | undefined {
   if (key.startsWith('loyalty_')) return 'loyalty';
   if (key.startsWith('mail_')) return 'email';
   if (key.startsWith('whatsapp_')) return 'whatsapp';
+  if (key.startsWith('feedback_')) return 'feedback';
   if (['low_stock_alerts', 'block_negative_stock', 'low_stock_threshold'].includes(key)) return 'inventory';
   if (['multi_currency_enabled', 'require_table_number', 'pos_tile_theme', 'receipt_auto_print'].includes(key)) return 'register';
   if (key.startsWith('receipt_')) return 'receipts';
@@ -522,6 +524,7 @@ export default function SettingsPage() {
           { key: 'register', label: 'Register', icon: ShoppingCart },
           { key: 'inventory', label: 'Inventory', icon: Package },
           { key: 'receipts', label: 'Receipts', icon: ReceiptIcon },
+          { key: 'feedback', label: 'Feedback', icon: Star },
           { key: 'barcodes', label: 'Barcodes', icon: Barcode },
           { key: 'loyalty', label: 'Loyalty', icon: Gift },
           { key: 'whatsapp', label: 'WhatsApp', icon: MessageCircle },
@@ -694,6 +697,8 @@ export default function SettingsPage() {
           taxEnabled={toggles.tax_enabled}
         />
       )}
+
+      {tab === 'feedback' && <FeedbackSettingsTab values={values} edit={edit} />}
 
       {tab === 'loyalty' && <LoyaltySettingsTab values={values} edit={edit} onOpenEmail={() => openTab('email')} onOpenWhatsApp={() => openTab('whatsapp')} />}
 

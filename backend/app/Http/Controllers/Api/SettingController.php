@@ -32,9 +32,11 @@ class SettingController extends BaseApiController
     /**
      * Scale-barcode layouts (barcode_weight_*, barcode_price_*) the till decodes
      * with, and what a receipt shows (receipt_show_*, Settings > Receipts &
-     * Invoices) — a cashier's till and the Android app print it.
+     * Invoices) — a cashier's till and the Android app print it. And the
+     * "Scan to rate us" block at the bottom (feedback_*, Settings > Customer
+     * Feedback).
      */
-    private const PUBLIC_PREFIXES = ['barcode_weight_', 'barcode_price_', 'receipt_show_', 'loyalty_'];
+    private const PUBLIC_PREFIXES = ['barcode_weight_', 'barcode_price_', 'receipt_show_', 'loyalty_', 'feedback_'];
 
     /** Never sent to a browser, not even an admin's, nor saved from here — see GoFiscalController. */
     private const SERVER_ONLY_KEYS = [\App\Services\GoFiscal\GoFiscalClient::KEY_SETTING];
@@ -85,6 +87,10 @@ class SettingController extends BaseApiController
         }
         if ($errors = StoreMailer::validate($changes) + WhatsAppCloud::validate($changes)) {
             return $this->error(reset($errors), 422, array_map(fn ($m) => [$m], $errors));
+        }
+        [$changes, $feedbackError] = \App\Support\Feedback::normalize($changes);
+        if ($feedbackError) {
+            return $this->error($feedbackError, 422);
         }
         // The WhatsApp token and app secret are kept encrypted; an empty box leaves the saved one as it is.
         foreach (WhatsAppCloud::WRITE_ONLY as $key) {

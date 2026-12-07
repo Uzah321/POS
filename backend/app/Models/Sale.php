@@ -50,6 +50,17 @@ class Sale extends Model
         'voided_at' => 'datetime',
     ];
 
+    /** The code the receipt's "Scan to rate us" link carries beside its reference — see App\Support\Feedback. */
+    protected $appends = ['feedback_token'];
+
+    public function getFeedbackTokenAttribute(): ?string
+    {
+        // From the attributes: a query that selected only some columns has no reference.
+        $reference = $this->attributes['reference'] ?? null;
+
+        return $reference ? \App\Support\Feedback::token((string) $reference) : null;
+    }
+
     protected static function booted(): void
     {
         static::creating(function (Sale $sale) {

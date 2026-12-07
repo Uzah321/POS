@@ -18,6 +18,7 @@
  */
 import { companyLogo, drawOnWhite, loadImage } from '../companyLogo';
 import { actualNow, formatShopDate, formatShopTime, parseServerTime } from '../clock';
+import { qrSvg, receiptRate, type ReceiptRate } from '../feedback';
 import { bridgePrint, bridgePrinters } from './printBridge';
 import { qzPrintRaw, qzPrinters } from './qzTray';
 import { printViaRawbt } from './rawbt';
@@ -140,6 +141,8 @@ const ESC_DWIDTH_OFF  = bytes(GS,  0x21, 0x00);
 const ESC_TRIPLE_ON   = bytes(GS,  0x21, 0x22); // 3× width and height; ESC_DWIDTH_OFF ends it
 const ESC_DHEIGHT_ON  = bytes(GS,  0x21, 0x01); // double height only: tall, a full line of characters; ESC_DWIDTH_OFF ends it
 const ESC_CUT         = bytes(GS,  0x56, 0x42, 0x00);
+const ESC_REVERSE_ON  = bytes(GS,  0x42, 0x01); // white on black
+const ESC_REVERSE_OFF = bytes(GS,  0x42, 0x00);
 const CASH_DRAWER     = bytes(ESC, 0x70, 0x00, 0x19, 0x78);
 
 function line(s = ''): Uint8Array { return concat(text(s), bytes(LF)); }
@@ -296,6 +299,31 @@ function escPosQr(url?: string): Uint8Array | null {
   }
 }
 
+/** The site's address in a link, as a customer would type it: "fatbone.mycorre.com". */
+function siteHost(url: string): string {
+  return url.replace(/^https?:\/\//i, '').split('/')[0];
+}
+
+/**
+ * "Scan to rate us" on a printer fed ESC/POS (USB, Bluetooth, RawBT): a rule
+ * with a star, the question in tall bold type, the button white on black,
+ * the QR code, and the page's address for anyone who can't scan.
+ */
+function escPosRate(r: ReceiptRate | undefined, W: number): Uint8Array[] {
+  if (!r) return [];
+  const qr = escPosQr(r.url);
+  if (!qr) return [];
+  const rule = '-'.repeat(Math.max(4, Math.floor((W - 5) / 2)));
+  return [
+    ESC_ALIGN_CENTER, bytes(LF),
+    line(`${rule} * ${rule}`),
+    ESC_BOLD_ON, ESC_DHEIGHT_ON, ...wrapText(r.heading, W).map((l) => line(l)), ESC_DWIDTH_OFF,
+    ESC_REVERSE_ON, line(` ${r.cta.slice(0, W - 2)} `), ESC_REVERSE_OFF, ESC_BOLD_OFF,
+    qr, bytes(LF),
+    line(`${siteHost(r.url)}/rate`.slice(0, W)),
+  ];
+}
+
 // ---------------------------------------------------------------------------
 // Receipt data shape
 // ---------------------------------------------------------------------------
@@ -371,6 +399,8 @@ export interface ReceiptData {
   openDrawer?: boolean;
   /** The customer's loyalty points on this sale (the sale reply's `loyalty`), printed under the payment. */
   loyalty?: { name: string; earned: number; redeemed: number; balance: number };
+  /** "Scan to rate us" at the very bottom (Settings > Customer Feedback) — its link, heading and button text. */
+  rate?: ReceiptRate;
 }
 
 export type ReceiptPrintMode = 'browser' | 'webusb' | 'webbluetooth' | 'system' | 'rawbt' | 'none';
@@ -549,6 +579,8 @@ export function buildReceiptDataFromSale(sale: any, options: BuildReceiptOptions
     rec68: options.rec68,
     openDrawer: options.openDrawer,
     loyalty: receiptLoyalty(sale?.loyalty),
+    // The link names this receipt once the server has it (a sale saved offline prints the plain page link).
+    rate: receiptRate(options.settings, sale),
     ...fiscalFields(sale?.fiscal_receipt),
   };
 }
@@ -799,6 +831,7 @@ function buildEscPosReceipt(d: ReceiptData, logo: Uint8Array | null = null, W = 
   }
   parts.push(divider('=', W));
   if (v.footer) parts.push(line(d.footer ?? 'Core POS'));
+  parts.push(...escPosRate(d.rate, W));
   parts.push(
     bytes(LF, LF, LF),
     ESC_CUT,
@@ -1474,6 +1507,57 @@ async function renderFiscalQrDataUrl(qrCodeUrl?: string): Promise<string | undef
   }
 }
 
+// A speech bubble with a star in it, over the "Scan to rate us" block.
+const RATE_ICON = '<svg viewBox="0 0 26 23" width="26" height="23" aria-hidden="true"><path d="M4 1h18a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3H11l-5 4.5V17H4a3 3 0 0 1-3-3V4a3 3 0 0 1 3-3z" fill="none" stroke="#000" stroke-width="2" stroke-linejoin="round"/><path d="M13 4l1.23 3.3 3.53.16-2.76 2.19.94 3.4L13 11.1l-2.94 1.95.94-3.4-2.76-2.19 3.53-.16z" fill="#000"/></svg>';
+
+/** The "Scan to rate us" block's styles, sized for the paper. */
+function rateCss(fontSize: number, paper: ReceiptSettings['paperWidth']): string {
+  const qr = paper === 'a4' ? 40 : paper === '80mm' ? 34 : 30;
+  return `
+  .rate { text-align:center; margin-top:8px; }
+  .rate-icon { display:flex; align-items:center; justify-content:center; gap:6px; }
+  .rate-icon .ln { flex:0 1 28%; border-top:1.5px solid #000; }
+  .rate-q { font-family:Arial, Helvetica, sans-serif; font-weight:900; font-style:italic; font-size:${fontSize + 4}px; line-height:1.15; margin:4px 2px 5px; }
+  .rate-cta { display:inline-block; background:#000; color:#fff; font-family:Arial, Helvetica, sans-serif; font-weight:bold; font-size:${fontSize + 1}px; border-radius:999px; padding:2px 16px 3px; -webkit-print-color-adjust:exact; print-color-adjust:exact; }
+  .rate-qr { position:relative; display:inline-block; padding:5px; margin-top:6px; }
+  .rate-qr svg { display:block; width:${qr}mm; height:${qr}mm; }
+  .rate-qr i { position:absolute; width:10px; height:10px; border:0 solid #000; }
+  .rate-qr .tl { top:0; left:0; border-top-width:2px; border-left-width:2px; }
+  .rate-qr .tr { top:0; right:0; border-top-width:2px; border-right-width:2px; }
+  .rate-qr .bl { bottom:0; left:0; border-bottom-width:2px; border-left-width:2px; }
+  .rate-qr .br { bottom:0; right:0; border-bottom-width:2px; border-right-width:2px; }
+  .rate-link { font-size:${Math.max(8, fontSize - 2)}px; margin-top:1px; }`;
+}
+
+/** "Scan to rate us" at the bottom of the receipt (Settings > Customer Feedback); nothing when it's off. */
+function rateBlockHtml(r?: ReceiptRate): string {
+  if (!r) return '';
+  let qr: string;
+  try {
+    qr = qrSvg(r.url);
+  } catch {
+    return ''; // A link too long for a QR code never stops the receipt printing.
+  }
+  return `<div class="rate">
+<div class="rate-icon"><span class="ln"></span>${RATE_ICON}<span class="ln"></span></div>
+<div class="rate-q">${escapeHtml(r.heading)}</div>
+<div class="rate-cta">${escapeHtml(r.cta)}</div>
+<div><div class="rate-qr">${qr}<i class="tl"></i><i class="tr"></i><i class="bl"></i><i class="br"></i></div></div>
+<div class="rate-link">${escapeHtml(siteHost(r.url))}/rate</div>
+</div>`;
+}
+
+/** Just the "Scan to rate us" block, as it prints at the bottom of a receipt — Settings' preview. */
+export function buildRatePreviewHtml(r: ReceiptRate, settings?: Partial<ReceiptSettings>): string {
+  const s: ReceiptSettings = { ...loadReceiptSettings(), ...settings };
+  const font = FONT_FAMILY_MAP[s.fontFamily] ?? FONT_FAMILY_MAP.courier;
+  return `<!DOCTYPE html><html><head><meta charset="utf-8"><style>
+  * { margin:0; padding:0; box-sizing:border-box; }
+  body { font-family:${font}; font-size:${s.fontSize}px; width:${s.paperWidth === 'a4' ? '100%' : s.paperWidth}; padding:3mm; color:#000; background:#fff; }
+  ${rateCss(s.fontSize, s.paperWidth)}
+</style></head><body>${rateBlockHtml(r)}</body></html>`;
+}
+
 function dividerCss(style: ReceiptSettings['dividerStyle']): string {
   if (style === 'solid')  return 'border-top:1px solid #000; margin:4px 0;';
   if (style === 'double') return 'border-top:3px double #000; margin:4px 0;';
@@ -1538,6 +1622,7 @@ export function buildReceiptHtml(d: ReceiptData, settings?: Partial<ReceiptSetti
   .logo { display:block; max-width:100%; max-height:${logoMaxHeight}mm; margin:0 auto 4px; }
   .order-no { text-align:center; font-weight:bold; border:2px solid #000; padding:2px 0 4px; margin:4px 0; }
   .order-no .num { font-size:${s.fontSize * 3}px; font-weight:900; line-height:1.1; }
+  ${d.rate ? rateCss(s.fontSize, s.paperWidth) : ''}
   @media print { @page { margin:0; size:${pageSize}; } body { padding:1mm; } }`;
 
   // ── Fiscal layout (default) ──────────────────────────────────────────────
@@ -1609,6 +1694,7 @@ ${d.fiscalVerificationCode ? `<div class="center">Verification code:</div><div c
 ${d.fiscalQrCodeUrl ? `<div class="center" style="font-size:${9}px;word-break:break-all;">You can verify this receipt manually at<br>${d.fiscalQrCodeUrl.split('/').slice(0, 3).join('/')}/</div>` : ''}
 <div class="solid"></div>` : ''}
 ${v.footer ? `<div class="center">${d.footer ?? 'Core POS'}</div>` : ''}
+${rateBlockHtml(d.rate)}
 </body></html>`;
   }
 
@@ -1653,6 +1739,7 @@ ${loyaltyRows(d)}
 ${v.cashier ? `<div>Cashier: ${d.cashier}</div>` : ''}
 <div class="divider"></div>
 ${v.footer ? `<div class="center">${d.footer ?? 'Thank you!'}</div>` : ''}
+${rateBlockHtml(d.rate)}
 </body></html>`;
   }
 
@@ -1678,6 +1765,7 @@ ${v.tendered && d.change !== undefined && d.change >= 0 ? `<div class="row"><spa
 ${loyaltyRows(d)}
 <div class="divider"></div>
 ${v.footer ? `<div class="center">${d.footer ?? 'Thank you!'}</div>` : ''}
+${rateBlockHtml(d.rate)}
 </body></html>`;
 }
 

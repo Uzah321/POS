@@ -42,6 +42,11 @@ Route::get('/time', fn () => response()
     ->json(['now_ms' => (int) floor(microtime(true) * 1000), 'timezone' => \App\Support\ShopTime::zone()])
     ->header('Cache-Control', 'no-store'));
 
+// "Scan to rate us" — the QR code on a receipt opens /rate, which reads and
+// posts these. Public: it's the shop's customers, on their own phones.
+Route::get('/feedback/page', [\App\Http\Controllers\Api\FeedbackController::class, 'page'])->middleware('throttle:60,1');
+Route::post('/feedback', [\App\Http\Controllers\Api\FeedbackController::class, 'store'])->middleware('throttle:10,1');
+
 // Downloadable desktop shortcut that opens this Core POS site in the browser,
 // one per kind of computer: .url for Windows, .webloc for Mac, .desktop for
 // Linux. Offered from "Add Core to this device" (InstallAppDialog) where the
@@ -233,6 +238,9 @@ Route::middleware(['auth:sanctum', 'license'])->group(function () {
         Route::get('/reports/sales', [ReportController::class, 'salesReport']);
         Route::get('/reports/inventory', [ReportController::class, 'inventoryReport']);
         Route::get('/reports/stock-movement', [ReportController::class, 'stockMovement']);
+        // Reports > Customer Feedback: what customers said on the "Scan to rate us" page.
+        Route::get('/feedback', [\App\Http\Controllers\Api\FeedbackController::class, 'index']);
+        Route::delete('/feedback/{feedback}', [\App\Http\Controllers\Api\FeedbackController::class, 'destroy'])->middleware('permission:manage_settings');
         Route::get('/reports/stock-valuation', [ReportController::class, 'stockValuation']);
         Route::get('/reports/profit-loss', [ReportController::class, 'profitLoss']);
         Route::get('/reports/cashier-performance', [ReportController::class, 'cashierPerformance']);

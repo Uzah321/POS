@@ -7,8 +7,15 @@ import toast from 'react-hot-toast'
 import './index.css'
 import App from './App.tsx'
 import { useCartStore } from './stores/cartStore'
+import { PUBLIC_PAGE } from './lib/publicPage'
 
-if ('serviceWorker' in navigator) {
+if (PUBLIC_PAGE) {
+  // A customer's phone on the rating page: no "Install Core" offer.
+  window.addEventListener('beforeinstallprompt', (e) => e.preventDefault())
+  document.querySelector('link[rel="manifest"]')?.remove()
+}
+
+if ('serviceWorker' in navigator && !PUBLIC_PAGE) {
   window.addEventListener('load', () => {
     if (import.meta.env.DEV) {
       // In dev mode, clear any stale service workers so Vite HMR works cleanly
@@ -82,7 +89,7 @@ if ('serviceWorker' in navigator) {
 // Opened in a plain Android browser tab (not the installed app, which is
 // already fullscreen via the manifest): take over the whole screen on the
 // first tap. Browsers only allow requestFullscreen from a user gesture.
-if (/Android/i.test(navigator.userAgent) && !RUNNING_AS_APP && document.documentElement.requestFullscreen) {
+if (/Android/i.test(navigator.userAgent) && !RUNNING_AS_APP && !PUBLIC_PAGE && document.documentElement.requestFullscreen) {
   const enterFullscreen = () => {
     if (!document.fullscreenElement) {
       document.documentElement.requestFullscreen({ navigationUI: 'hide' }).catch(() => {})
@@ -97,7 +104,7 @@ if (/Android/i.test(navigator.userAgent) && !RUNNING_AS_APP && document.document
 // whenever fullscreen is entered; failures elsewhere are expected and ignored.
 const lockOrientation = () => {
   const device = document.documentElement.dataset.device
-  if (!device) return
+  if (!device || PUBLIC_PAGE) return
   const orientation = screen.orientation as ScreenOrientation & { lock?: (o: string) => Promise<void> }
   orientation.lock?.(device === 'tablet' ? 'landscape' : 'portrait').catch(() => {})
 }

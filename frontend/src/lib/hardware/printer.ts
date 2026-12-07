@@ -17,6 +17,7 @@
  * direct-connected at once.
  */
 import { companyLogo, drawOnWhite, loadImage } from '../companyLogo';
+import { actualNow, formatShopDate, formatShopTime, parseServerTime } from '../clock';
 import { bridgePrint, bridgePrinters } from './printBridge';
 import { qzPrintRaw, qzPrinters } from './qzTray';
 import { printViaRawbt } from './rawbt';
@@ -314,6 +315,7 @@ export interface ReceiptData {
   storeEmail?: string;
   reference: string;
   cashier: string;
+  /** When the sale was made: an ISO time (printableDate), printed in the shop's time zone. */
   date: string;
   items: ReceiptLine[];
   subtotal: number;
@@ -434,10 +436,14 @@ function priced(symbol: string, amount: number): string {
   return `${sign}${symbol}${Math.abs(amount).toFixed(2)}`;
 }
 
+/**
+ * The sale's time as an ISO string, for ReceiptData.date. A sale the server
+ * hasn't recorded yet (made while it couldn't be reached) is the actual time
+ * now. Never a locale string: those were read back as month/day.
+ */
 function printableDate(value: unknown): string {
-  if (!value) return new Date().toLocaleString();
-  const parsed = new Date(String(value));
-  return Number.isNaN(parsed.getTime()) ? String(value) : parsed.toLocaleString();
+  if (value == null || value === '') return actualNow().toISOString();
+  return parseServerTime(value)?.toISOString() ?? String(value);
 }
 
 export function resolveReceiptPrintMode(mode: ReceiptPrintMode): ResolvedPrintMode {
@@ -629,17 +635,10 @@ async function withFiscalResult(d: ReceiptData): Promise<ReceiptData> {
 // ---------------------------------------------------------------------------
 // Shared helpers
 // ---------------------------------------------------------------------------
+/** The receipt's date (dd/mm/yyyy) and time (HH:mm:ss) in the shop's time zone — see lib/clock. */
 function parseReceiptDate(d: ReceiptData): { dateStr: string; timeStr: string } {
-  try {
-    const dt = new Date(d.date);
-    if (!isNaN(dt.getTime())) {
-      return {
-        dateStr: dt.toLocaleDateString('en-GB'),
-        timeStr: dt.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', second: '2-digit' }),
-      };
-    }
-  } catch {}
-  return { dateStr: d.date, timeStr: '' };
+  const at = parseServerTime(d.date);
+  return at ? { dateStr: formatShopDate(at), timeStr: formatShopTime(at) } : { dateStr: d.date, timeStr: '' };
 }
 
 // Sale amounts (items, subtotal, tax, total) are always recorded in the
@@ -1328,8 +1327,7 @@ function wrapText(textValue: string, width: number): string[] {
 }
 
 function buildEscPosKitchenTicket(d: KitchenTicketData, cols = 32): Uint8Array {
-  const date = d.date ?? new Date();
-  const time = date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  const time = formatShopTime(d.date ?? actualNow(), false);
   const parts: Uint8Array[] = [
     ESC_INIT,
     ESC_ALIGN_CENTER, ESC_BOLD_ON, ESC_DWIDTH_ON, line(d.title), ESC_DWIDTH_OFF, ESC_BOLD_OFF,
@@ -1366,8 +1364,7 @@ function escapeHtml(v: string): string {
 }
 
 export function buildKitchenTicketHtml(d: KitchenTicketData): string {
-  const date = d.date ?? new Date();
-  const time = date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  const time = formatShopTime(d.date ?? actualNow(), false);
   const where = d.table || (d.orderType && d.orderType !== 'sit_in' ? orderTypeLabel(d.orderType) : '');
   const meta = (d.ticket ? `<div class="order">Order: ${escapeHtml(d.ticket)}</div>` : '') + [
     `Time: ${time}`, d.waiter && `Waiter: ${d.waiter}`,
@@ -1669,7 +1666,7 @@ ${v.footer ? `<div class="center">${d.footer ?? 'Thank you!'}</div>` : ''}
 <style>${commonCss}</style></head><body>
 ${logoHtml}
 <div class="center bold">${d.storeName}</div>
-<div class="center">${dateStr}</div>
+<div class="center">${dateStr} ${timeStr}</div>
 ${orderNoHtml}
 <div class="divider"></div>
 ${itemRows}

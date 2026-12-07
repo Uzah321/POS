@@ -3,6 +3,7 @@ import axios from 'axios';
 import { loadKdsSettings, getQueueTheme, TICKET_SIZE } from '../lib/kdsSettings';
 import { useNetworkUrl } from '../hooks/useNetworkUrl';
 import BrandLogo from '../components/BrandLogo';
+import { useActualTime, formatShopTime } from '../lib/clock';
 
 interface KdsOrder {
   id: number;
@@ -16,7 +17,7 @@ export default function QueueDisplayPage() {
   const ticketCls = TICKET_SIZE[settings.queueTicketSize];
 
   const [orders, setOrders] = useState<KdsOrder[]>([]);
-  const [time, setTime]     = useState(new Date());
+  const time                = useActualTime(); // the actual time, as receipts print it
   const [error, setError]   = useState('');
   const networkUrl          = useNetworkUrl();
   const branchId            = settings.kdsBranchId;
@@ -32,8 +33,7 @@ export default function QueueDisplayPage() {
     };
     fetch();
     const t1 = setInterval(fetch, 4000);
-    const t2 = setInterval(() => setTime(new Date()), 1000);
-    return () => { clearInterval(t1); clearInterval(t2); };
+    return () => clearInterval(t1);
   }, [branchId]);
 
   const preparing = orders.filter(o => o.kds_status === 'new' || o.kds_status === 'preparing');
@@ -67,7 +67,7 @@ export default function QueueDisplayPage() {
         </div>
         {settings.queueShowClock && (
           <span className={`${th.clockText} text-xl tabular-nums font-mono`}>
-            {time.toLocaleTimeString('en-ZA', { hour: '2-digit', minute: '2-digit', second: '2-digit' })}
+            {formatShopTime(time)}
           </span>
         )}
       </div>

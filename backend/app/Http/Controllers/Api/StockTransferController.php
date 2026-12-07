@@ -103,7 +103,7 @@ class StockTransferController extends BaseApiController
                     ->decrement('quantity', $item->quantity);
             }
 
-            $stockTransfer->update(['status' => 'in_transit']);
+            $stockTransfer->update(['status' => 'in_transit', 'dispatched_at' => now()]);
 
             return $this->success($stockTransfer->load(self::EAGER), 'Transfer dispatched');
         });
@@ -223,7 +223,7 @@ class StockTransferController extends BaseApiController
                 }
             }
 
-            $stockTransfer->update(['status' => 'cancelled']);
+            $stockTransfer->update(['status' => 'cancelled', 'cancelled_at' => now()]);
 
             return $this->success($stockTransfer->load(self::EAGER), 'Transfer cancelled');
         });

@@ -130,6 +130,22 @@ class FiscalSaleSubmissionTest extends TestCase
         Http::assertSent(fn ($request) => str_contains($request->url(), '/submitReceipt'));
     }
 
+    public function test_the_receipt_and_its_fiscal_day_carry_the_shops_local_time(): void
+    {
+        // 23:30 UTC on the 6th is 01:30 on the 7th in Harare.
+        $this->travelTo(\Illuminate\Support\Carbon::parse('2026-12-06 23:30:00', 'UTC'));
+        $this->fakeSuccessfulZimra();
+
+        $this->actingAs($this->user, 'sanctum')->postJson($this->saleUrl(), $this->payload())->assertStatus(201);
+
+        $receipt = FiscalReceipt::first();
+        $this->assertSame('2026-12-07T01:30:00', $receipt->payload['receiptDate']);
+        $this->assertStringContainsString('07122026', $receipt->qr_code_url);
+        Http::assertSent(fn ($request) => str_contains($request->url(), '/openDay')
+            && $request['fiscalDayOpened'] === '2026-12-07T01:30:00');
+        $this->assertSame('2026-12-07T01:30:00', $this->device->fresh()->currentFiscalDay()->zimra_opened_at);
+    }
+
     public function test_second_sale_chains_from_the_first_receipts_hash_without_skipping_numbers(): void
     {
         $this->fakeSuccessfulZimra();

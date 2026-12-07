@@ -152,8 +152,12 @@ export const expensesApi = {
 
 export const reportsApi = {
   dashboard: (params?: object) => api.get('/reports/dashboard', { params }),
+  /** { from, to: yyyy-mm-dd, group: day|week|month, branch_id? } — the dashboard's Sales Trend. */
+  salesTrend: (params: object) => api.get('/reports/sales-trend', { params }),
   sales: (params?: object) => api.get('/reports/sales', { params }),
   inventory: (params?: object) => api.get('/reports/inventory', { params }),
+  /** { from, to: yyyy-mm-dd, branch_id?, warehouse_id?, category_id? } — Inventory Transactions Movement. */
+  stockMovement: (params: object) => api.get('/reports/stock-movement', { params }),
   stockValuation: (params?: object) => api.get('/reports/stock-valuation', { params }),
   profitLoss: (params?: object) => api.get('/reports/profit-loss', { params }),
   cashierPerformance: (params?: object) => api.get('/reports/cashier-performance', { params }),

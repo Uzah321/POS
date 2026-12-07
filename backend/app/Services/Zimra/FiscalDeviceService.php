@@ -5,6 +5,7 @@ namespace App\Services\Zimra;
 use App\Models\FiscalDay;
 use App\Models\FiscalDevice;
 use App\Models\FiscalTaxMapping;
+use App\Support\ShopTime;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
@@ -161,11 +162,14 @@ class FiscalDeviceService
             return;
         }
 
-        $response = $this->client($device)->openDay($day->opened_at->format('Y-m-d\TH:i:s'), $day->fiscal_day_no);
+        // The shop's local time, as receipts carry theirs (FiscalReceiptBuilder).
+        $openedAs = ShopTime::local($day->opened_at)->format('Y-m-d\TH:i:s');
+        $response = $this->client($device)->openDay($openedAs, $day->fiscal_day_no);
 
         $day->update([
             'fiscal_day_no' => $response['fiscalDayNo'] ?? $day->fiscal_day_no,
             'opened_remotely_at' => now(),
+            'zimra_opened_at' => $openedAs,
         ]);
     }
 
@@ -186,7 +190,7 @@ class FiscalDeviceService
         $input = $this->crypto->buildFiscalDaySignatureInput(
             deviceId: $device->device_id,
             fiscalDayNo: $day->fiscal_day_no,
-            fiscalDayDate: $day->opened_at->format('Y-m-d'),
+            fiscalDayDate: self::fiscalDayDate($day),
             counters: $counterList,
         );
         $signature = [
@@ -237,6 +241,18 @@ class FiscalDeviceService
         }
 
         return $day->fresh();
+    }
+
+    /**
+     * The day's date as ZIMRA has it: from the opening time openDay sent. A
+     * day opened before openDay sent the shop's local time went as UTC, and
+     * its closing signature has to carry that same date.
+     */
+    private static function fiscalDayDate(FiscalDay $day): string
+    {
+        return $day->zimra_opened_at
+            ? substr($day->zimra_opened_at, 0, 10)
+            : $day->opened_at->format('Y-m-d');
     }
 
     /** @return array<int, array{type: string, currency: string, percent_or_money_type: string|float|null, value: float}> */

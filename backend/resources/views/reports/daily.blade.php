@@ -24,7 +24,7 @@
 </head>
 <body>
 <h1>Daily Report — {{ $date }}</h1>
-<p class="subtitle">Generated on {{ now()->format('d M Y, H:i') }} · NexaPOS</p>
+<p class="subtitle">Generated on {{ \App\Support\ShopTime::now()->format('d M Y, H:i') }} · NexaPOS</p>
 
 <div class="grid">
   <div class="card">

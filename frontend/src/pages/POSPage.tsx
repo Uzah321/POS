@@ -11,6 +11,7 @@ import { useHardwareStore } from '../stores/hardwareStore';
 import { useBarcodeScanner } from '../hooks/useBarcodeScanner';
 import { useSelectedRegister } from '../hooks/useSelectedRegister';
 import { buildReceiptDataFromSale, printReceipt, printKitchenTicket, resolveReceiptPrintMode, kitchenOrderLabel, kitchenLinesFor, drawerOpensFor } from '../lib/hardware/printer';
+import { actualNow } from '../lib/clock';
 import { useKitchenStations } from '../hooks/useKitchenStations';
 import { companyLogo } from '../lib/companyLogo';
 import { usePrinterReconnect } from '../hooks/usePrinterReconnect';
@@ -619,7 +620,7 @@ export default function POSPage() {
 
       // Persist to IndexedDB so My Sales / Cashup / Dashboard work when API is unavailable
       const paymentsFromPayload = (variables as any).payments ?? [];
-      const now = new Date().toISOString();
+      const now = actualNow().toISOString();
       db.sales.put({
         id: sale?.id ?? -(Date.now()),
         reference: sale?.reference ?? `OFFLINE-${Date.now()}`,

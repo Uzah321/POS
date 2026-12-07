@@ -7,20 +7,16 @@
 import { useEffect, useState } from 'react';
 import { CHANNEL_NAME } from '../lib/hardware/customerDisplay';
 import type { CartDisplayData } from '../lib/hardware/customerDisplay';
+import { useActualTime, formatShopTime } from '../lib/clock';
 
 export default function CustomerDisplayPage() {
   const [data, setData] = useState<CartDisplayData>({ type: 'idle' });
-  const [time, setTime] = useState(new Date());
+  const time = useActualTime(); // the actual time, as receipts print it
 
   useEffect(() => {
     const ch = new BroadcastChannel(CHANNEL_NAME);
     ch.onmessage = (e: MessageEvent<CartDisplayData>) => setData(e.data);
     return () => ch.close();
-  }, []);
-
-  useEffect(() => {
-    const t = setInterval(() => setTime(new Date()), 1000);
-    return () => clearInterval(t);
   }, []);
 
   const fmt = (n: number) => `${data.currency ?? '$'}${Number(n).toFixed(2)}`;
@@ -43,7 +39,7 @@ export default function CustomerDisplayPage() {
           {data.storeName ?? 'Core'}
         </div>
         <p className="text-xl opacity-50">Welcome</p>
-        <p className="text-2xl opacity-30 mt-8">{time.toLocaleTimeString()}</p>
+        <p className="text-2xl opacity-30 mt-8">{formatShopTime(time)}</p>
       </div>
     );
   }
@@ -55,7 +51,7 @@ export default function CustomerDisplayPage() {
       {/* Header */}
       <div className="bg-blue-700 px-8 py-4 flex items-center justify-between">
         <span className="text-2xl font-bold">{data.storeName ?? 'Core'}</span>
-        <span className="text-lg opacity-70">{time.toLocaleTimeString()}</span>
+        <span className="text-lg opacity-70">{formatShopTime(time)}</span>
       </div>
 
       {/* Items table */}

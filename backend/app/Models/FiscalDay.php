@@ -9,7 +9,7 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
 class FiscalDay extends Model
 {
     protected $fillable = [
-        'fiscal_device_id', 'fiscal_day_no', 'status', 'opened_at', 'opened_remotely_at', 'closed_at',
+        'fiscal_device_id', 'fiscal_day_no', 'status', 'opened_at', 'opened_remotely_at', 'zimra_opened_at', 'closed_at',
         'counters', 'last_receipt_counter', 'closing_error_code',
         'device_signature', 'server_signature',
     ];

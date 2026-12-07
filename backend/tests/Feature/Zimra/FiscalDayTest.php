@@ -96,6 +96,33 @@ class FiscalDayTest extends TestCase
         $this->assertSame(1, $this->zimraCalls('closeDay'));
     }
 
+    public function test_the_day_closes_with_the_date_zimra_was_given_when_it_opened(): void
+    {
+        $this->travelTo(\Illuminate\Support\Carbon::parse('2026-12-07 10:00:00', 'UTC'));
+        Http::fake([
+            '*/closeDay' => Http::response(['operationID' => 'op-close'], 200),
+            '*/getStatus' => Http::response(['fiscalDayStatus' => 'FiscalDayClosed', 'lastFiscalDayNo' => 2], 200),
+        ]);
+        // Opened at 01:30 Harare time on the 7th (23:30 UTC on the 6th), and sent so.
+        $local = FiscalDay::create([
+            'fiscal_device_id' => $this->device->id, 'fiscal_day_no' => 2, 'status' => 'opened',
+            'opened_at' => '2026-12-06 23:30:00', 'opened_remotely_at' => '2026-12-06 23:30:00',
+            'zimra_opened_at' => '2026-12-07T01:30:00', 'counters' => [],
+        ]);
+        // Opened the same moment before openDay sent local times: ZIMRA has the 6th.
+        $utc = FiscalDay::create([
+            'fiscal_device_id' => $this->device->id, 'fiscal_day_no' => 1, 'status' => 'opened',
+            'opened_at' => '2026-12-06 23:30:00', 'opened_remotely_at' => '2026-12-06 23:30:00', 'counters' => [],
+        ]);
+
+        $service = app(\App\Services\Zimra\FiscalDeviceService::class);
+        $service->closeDay($this->device, $local);
+        $service->closeDay($this->device, $utc);
+
+        $this->assertStringStartsWith('3212' . '2026-12-07', $local->fresh()->device_signature);
+        $this->assertStringStartsWith('3211' . '2026-12-06', $utc->fresh()->device_signature);
+    }
+
     public function test_the_first_order_after_day_end_opens_the_next_fiscal_day(): void
     {
         $this->openDay(1)->update(['status' => 'closed', 'closed_at' => now()->subHour()]);

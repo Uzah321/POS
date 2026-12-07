@@ -127,6 +127,21 @@ class ProductController extends BaseApiController
                     ['product_id' => $product->id, 'warehouse_id' => $warehouse->id, 'product_variant_id' => null, 'batch_number' => null],
                     ['quantity' => $initialQty]
                 );
+                // On record as opening stock: the Stock Movement report's Adjusted Qty that day.
+                $opening = \App\Models\StockAdjustment::create([
+                    'warehouse_id' => $warehouse->id,
+                    'user_id'      => auth()->id(),
+                    'type'         => 'opening',
+                    'reason'       => 'Opening stock (new product)',
+                ]);
+                \App\Models\StockAdjustmentItem::create([
+                    'stock_adjustment_id' => $opening->id,
+                    'product_id'          => $product->id,
+                    'quantity_before'     => 0,
+                    'quantity_adjusted'   => $initialQty,
+                    'quantity_after'      => $initialQty,
+                    'cost_price'          => (float) ($product->cost_price ?? 0),
+                ]);
             }
             // Recorded even when 0, so the audit log always says how much stock the product started with.
             \App\Models\AuditLog::attachExtra($product, array_filter([

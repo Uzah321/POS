@@ -4,6 +4,7 @@ import toast from 'react-hot-toast';
 import { Printer, Usb, Bluetooth, Cable, Wifi, Smartphone, CheckCircle, WifiOff } from 'lucide-react';
 import { settingsApi } from '../../api';
 import { companyLogo } from '../../lib/companyLogo';
+import { actualNow } from '../../lib/clock';
 import { useHardwareStore } from '../../stores/hardwareStore';
 import { useAuthStore } from '../../stores/authStore';
 import { useCurrencyStore } from '../../stores/currencyStore';
@@ -111,7 +112,7 @@ export default function ReceiptPrinterSettings({ usbReconnected = false }: { usb
       storeName: storeName ?? 'Core',
       reference: 'TEST-001',
       cashier: user?.name ?? 'Cashier',
-      date: new Date().toLocaleString(),
+      date: actualNow().toISOString(),
       items: [
         { name: 'Test Item A', qty: 2, price: 10.00, total: 20.00 },
         { name: 'Test Item B', qty: 1, price: 15.50, total: 15.50 },

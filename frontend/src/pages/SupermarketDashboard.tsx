@@ -1,11 +1,12 @@
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import BranchFilter from '../components/BranchFilter';
+import SalesTrendChart from '../components/reports/SalesTrendChart';
 import { reportsApi, salesApi } from '../api';
 import { db } from '../lib/db';
 import { useAuthStore } from '../stores/authStore';
 import {
-  AreaChart, Area, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer,
+  Tooltip, ResponsiveContainer,
   PieChart, Pie, Cell, Legend,
 } from 'recharts';
 import { DollarSign, ShoppingCart, TrendingUp, AlertTriangle, PackageX, Users, Package, ArrowUpRight, Loader2 } from 'lucide-react';
@@ -46,9 +47,8 @@ function StatCard({ label, value, sub, icon: Icon, color = 'blue', trend }: {
 }
 
 export default function SupermarketDashboard() {
-  const { format: formatCurrency, activeCurrency } = useCurrencyStore();
+  const { format: formatCurrency } = useCurrencyStore();
   const { user } = useAuthStore();
-  const currencySymbol = activeCurrency?.symbol ?? 'R';
   const today = format(new Date(), 'EEEE, MMMM d');
   // Admins can switch branches; everyone else is pinned to their own.
   const isAdmin = user?.roles?.includes('admin') ?? false;
@@ -178,33 +178,7 @@ export default function SupermarketDashboard() {
 
       {/* Sales trend + Top products */}
       <div className="grid grid-cols-1 xl:grid-cols-3 gap-6">
-        <div className="xl:col-span-2 bg-white rounded-lg p-5 shadow-sm border border-gray-100">
-          <div className="flex items-center justify-between mb-5">
-            <h2 className="font-semibold text-gray-900 text-base">Sales Trend</h2>
-            <span className="text-xs text-gray-400 bg-gray-50 px-3 py-1 rounded-full">Last 30 days</span>
-          </div>
-          <ResponsiveContainer width="100%" height={220}>
-            <AreaChart data={trend}>
-              <defs>
-                <linearGradient id="blueGrad" x1="0" y1="0" x2="0" y2="1">
-                  <stop offset="5%"  stopColor="#7c3aed" stopOpacity={0.45} />
-                  <stop offset="55%" stopColor="#2563eb" stopOpacity={0.18} />
-                  <stop offset="95%" stopColor="#06b6d4" stopOpacity={0} />
-                </linearGradient>
-                <linearGradient id="blueLine" x1="0" y1="0" x2="1" y2="0">
-                  <stop offset="0%"   stopColor="#7c3aed" />
-                  <stop offset="100%" stopColor="#06b6d4" />
-                </linearGradient>
-              </defs>
-              <CartesianGrid strokeDasharray="3 3" stroke="#f1f5f9" />
-              <XAxis dataKey="date" tick={{ fontSize: 10, fill: '#94a3b8' }} tickFormatter={v => v?.slice(5)} />
-              <YAxis tick={{ fontSize: 10, fill: '#94a3b8' }} tickFormatter={v => `${currencySymbol}${v}`} />
-              <Tooltip formatter={v => [formatCurrency(v as number), 'Revenue']}
-                contentStyle={{ border: '1px solid #e2e8f0', fontSize: '12px' }} />
-              <Area type="monotone" dataKey="revenue" stroke="url(#blueLine)" fill="url(#blueGrad)" strokeWidth={3} dot={false} />
-            </AreaChart>
-          </ResponsiveContainer>
-        </div>
+        <SalesTrendChart theme="blue" height={220} className="xl:col-span-2" branchId={branchId} fallback={trend} />
 
         <div className="bg-white rounded-lg p-5 shadow-sm border border-gray-100">
           <div className="flex items-center justify-between mb-4">

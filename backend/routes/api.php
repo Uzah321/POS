@@ -37,6 +37,10 @@ use App\Http\Controllers\Api\TableController;
 
 // Public routes
 Route::get('/currencies', [CurrencyController::class, 'index']); // public — needed for POS currency selector
+// The actual time and the shop's time zone: tills time their own clocks against it (frontend lib/clock.ts).
+Route::get('/time', fn () => response()
+    ->json(['now_ms' => (int) floor(microtime(true) * 1000), 'timezone' => \App\Support\ShopTime::zone()])
+    ->header('Cache-Control', 'no-store'));
 
 // Downloadable desktop shortcut that opens this Core POS site in the browser,
 // one per kind of computer: .url for Windows, .webloc for Mac, .desktop for
@@ -223,10 +227,12 @@ Route::middleware(['auth:sanctum', 'license'])->group(function () {
     // view_reports, matching every other /reports/* frontend route's gate.
     Route::middleware('permission:view_dashboard')->group(function () {
         Route::get('/reports/dashboard', [ReportController::class, 'dashboard']);
+        Route::get('/reports/sales-trend', [ReportController::class, 'salesTrend']);
     });
     Route::middleware('permission:view_reports')->group(function () {
         Route::get('/reports/sales', [ReportController::class, 'salesReport']);
         Route::get('/reports/inventory', [ReportController::class, 'inventoryReport']);
+        Route::get('/reports/stock-movement', [ReportController::class, 'stockMovement']);
         Route::get('/reports/stock-valuation', [ReportController::class, 'stockValuation']);
         Route::get('/reports/profit-loss', [ReportController::class, 'profitLoss']);
         Route::get('/reports/cashier-performance', [ReportController::class, 'cashierPerformance']);

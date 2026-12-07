@@ -6,7 +6,7 @@ import { reportsApi } from '../api';
 import axios from 'axios';
 import { db } from '../lib/db';
 import { useAuthStore } from '../stores/authStore';
-import { AreaChart, Area, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer } from 'recharts';
+import SalesTrendChart from '../components/reports/SalesTrendChart';
 import { DollarSign, ShoppingCart, TrendingUp, Clock, ChefHat, CheckCircle, Loader2 } from 'lucide-react';
 import { useCurrencyStore } from '../stores/currencyStore';
 import { format } from 'date-fns';
@@ -185,9 +185,8 @@ function PopularDishes({ products, formatCurrency }: { products: TopProduct[]; f
 }
 
 export default function RestaurantDashboard() {
-  const { format: formatCurrency, activeCurrency } = useCurrencyStore();
+  const { format: formatCurrency } = useCurrencyStore();
   const { user } = useAuthStore();
-  const currencySymbol = activeCurrency?.symbol ?? 'R';
   const today = format(new Date(), 'EEEE, MMMM d');
   // Admins can switch branches; everyone else is pinned to their own.
   const isAdmin = user?.roles?.includes('admin') ?? false;
@@ -304,33 +303,7 @@ export default function RestaurantDashboard() {
       </div>
 
       {/* Sales trend */}
-      <div className="bg-white rounded-lg p-5 shadow-sm border border-gray-100">
-        <div className="flex items-center justify-between mb-5">
-          <h2 className="font-semibold text-gray-900 text-base">Sales Trend</h2>
-          <span className="text-xs text-gray-400 bg-gray-50 px-3 py-1 rounded-full">Last 30 days</span>
-        </div>
-        <ResponsiveContainer width="100%" height={200}>
-          <AreaChart data={trend}>
-            <defs>
-              <linearGradient id="orangeGrad" x1="0" y1="0" x2="0" y2="1">
-                <stop offset="5%"  stopColor="#f97316" stopOpacity={0.5} />
-                <stop offset="60%" stopColor="#f59e0b" stopOpacity={0.15} />
-                <stop offset="95%" stopColor="#ef4444" stopOpacity={0} />
-              </linearGradient>
-              <linearGradient id="orangeLine" x1="0" y1="0" x2="1" y2="0">
-                <stop offset="0%"   stopColor="#ef4444" />
-                <stop offset="100%" stopColor="#f97316" />
-              </linearGradient>
-            </defs>
-            <CartesianGrid strokeDasharray="3 3" stroke="#f1f5f9" />
-            <XAxis dataKey="date" tick={{ fontSize: 10, fill: '#94a3b8' }} tickFormatter={v => v?.slice(5)} />
-            <YAxis tick={{ fontSize: 10, fill: '#94a3b8' }} tickFormatter={v => `${currencySymbol}${v}`} />
-            <Tooltip formatter={v => [formatCurrency(v as number), 'Revenue']}
-              contentStyle={{ border: '1px solid #e2e8f0', fontSize: '12px' }} />
-            <Area type="monotone" dataKey="revenue" stroke="url(#orangeLine)" fill="url(#orangeGrad)" strokeWidth={3} dot={false} />
-          </AreaChart>
-        </ResponsiveContainer>
-      </div>
+      <SalesTrendChart theme="orange" height={200} branchId={branchId} fallback={trend} />
 
       {/* Popular dishes — every dish sold today, by sales or by stock left */}
       <PopularDishes products={topProducts} formatCurrency={formatCurrency} />

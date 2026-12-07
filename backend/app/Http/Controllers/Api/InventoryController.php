@@ -276,7 +276,8 @@ class InventoryController extends BaseApiController
                 ];
             }
 
-            $stockTransfer->update(['status' => 'received', 'received_at' => now()]);
+            // Out of the source and into the destination in one go.
+            $stockTransfer->update(['status' => 'received', 'dispatched_at' => now(), 'received_at' => now()]);
 
             AuditLog::attachExtra($stockTransfer, ['items' => $auditItems]);
 

@@ -9,6 +9,7 @@ import { useCurrencyStore } from '../stores/currencyStore';
 import { useHardwareStore } from '../stores/hardwareStore';
 import { useBarcodeScanner } from '../hooks/useBarcodeScanner';
 import { buildReceiptDataFromSale, printReceipt, resolveReceiptPrintMode, drawerOpensFor } from '../lib/hardware/printer';
+import { actualNow, useActualTime, formatShopDate, formatShopTime } from '../lib/clock';
 import { companyLogo } from '../lib/companyLogo';
 import { broadcastCart } from '../lib/hardware/customerDisplay';
 import { useScaleReading, getScaleReading, toKg, ensureScalesAutoConnected, useConnectedScaleCount, type ScaleDevice } from '../lib/hardware/scale';
@@ -53,7 +54,6 @@ export default function CashierPage() {
   const [cashTendered, setCashTendered]       = useState('');
   // The customer's loyalty points paying part of this sale.
   const [loyaltyRedeem, setLoyaltyRedeem]     = useState<LoyaltyRedeem>(NO_POINTS);
-  const [currentTime, setCurrentTime]         = useState(new Date());
   const [showSearchModal, setShowSearchModal] = useState(false);
   const [showOpenTables, setShowOpenTables]   = useState(false);
   const [showVoidModal, setShowVoidModal]     = useState(false);
@@ -119,11 +119,8 @@ export default function CashierPage() {
   // This till's saved USB / Bluetooth printers, opened again after a reload or restart.
   usePrinterReconnect();
 
-  // Clock
-  useEffect(() => {
-    const t = setInterval(() => setCurrentTime(new Date()), 1000);
-    return () => clearInterval(t);
-  }, []);
+  // Clock: the actual time in the shop's time zone, as receipts print it (lib/clock).
+  const currentTime = useActualTime();
 
   // Auto-focus code input on mount
   useEffect(() => { codeRef.current?.focus(); }, []);
@@ -405,7 +402,7 @@ export default function CashierPage() {
 
       // Persist to IndexedDB so My Sales / Cashup / Dashboard work when API is unavailable
       const paymentsFromPayload = (variables as any).payments ?? [];
-      const now = new Date().toISOString();
+      const now = actualNow().toISOString();
       db.sales.put({
         id: sale?.id ?? -(Date.now()),
         reference: sale?.reference ?? `OFFLINE-${Date.now()}`,
@@ -669,8 +666,8 @@ export default function CashierPage() {
     (payMethod !== 'cash' || payDue <= 0 || tendered >= payDue);
   const fmtActive  = (n: number) => `${activeCurrency?.symbol ?? '$'}${(Number.isFinite(n) ? n : 0).toFixed(2)}`;
 
-  const fmtTime = (d: Date) => d.toLocaleTimeString('en-ZA', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
-  const fmtDate = (d: Date) => d.toLocaleDateString('en-ZA');
+  const fmtTime = (d: Date) => formatShopTime(d);
+  const fmtDate = (d: Date) => formatShopDate(d);
   const itemCount = cart.items.reduce((s, i) => s + i.quantity, 0);
 
   const confirmQtyEdit = () => {

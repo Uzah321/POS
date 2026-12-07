@@ -68,6 +68,14 @@ return [
     'timezone' => 'UTC',
 
     /*
+    | The shop's own time zone. Times stay stored in UTC (above); this is the
+    | zone receipts, ZIMRA and printed reports show them in, and the one the
+    | tills compare their own clocks with (GET /api/time). Zimbabwe and South
+    | Africa are both UTC+2 all year. See App\Support\ShopTime.
+    */
+    'business_timezone' => env('BUSINESS_TIMEZONE', 'Africa/Harare'),
+
+    /*
     |--------------------------------------------------------------------------
     | Application Locale Configuration
     |--------------------------------------------------------------------------

@@ -24,7 +24,7 @@
 </head>
 <body>
 <h1>Monthly Report — {{ $month }}</h1>
-<p class="subtitle">Period: {{ $data['from'] ?? '' }} to {{ $data['to'] ?? '' }} · Generated {{ now()->format('d M Y, H:i') }} · NexaPOS</p>
+<p class="subtitle">Period: {{ $data['from'] ?? '' }} to {{ $data['to'] ?? '' }} · Generated {{ \App\Support\ShopTime::now()->format('d M Y, H:i') }} · NexaPOS</p>
 
 <div class="grid">
   <div class="card">

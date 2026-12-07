@@ -10,6 +10,7 @@ use App\Models\ShiftEnd;
 use App\Models\Branch;
 use App\Support\OperatingCosts;
 use App\Support\StockValuation;
+use App\Support\ShopTime;
 use Barryvdh\DomPDF\Facade\Pdf;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
@@ -283,6 +284,137 @@ class ReportController extends BaseApiController
         });
 
         return $this->success($payload);
+    }
+
+    /**
+     * The dashboard's Sales Trend over any range, by day, week (Monday to
+     * Sunday) or month. Days are the shop's own (ShopTime), so a sale at
+     * 1am counts on the day it was made, not on the UTC one before. Each
+     * period is what customers paid less what was refunded in it, as on the
+     * dashboard; periods with no sales are there as 0, so the chart doesn't
+     * skip them.
+     */
+    public function salesTrend(Request $request): \Illuminate\Http\JsonResponse
+    {
+        $data = $request->validate([
+            'from'  => 'required|date_format:Y-m-d',
+            'to'    => 'required|date_format:Y-m-d|after_or_equal:from',
+            'group' => 'nullable|in:day,week,month',
+        ]);
+        $zone = ShopTime::zone();
+        $from = \Illuminate\Support\Carbon::parse($data['from'], $zone)->startOfDay();
+        $to = \Illuminate\Support\Carbon::parse($data['to'], $zone)->startOfDay();
+        if ($from->diffInDays($to) > 1100) {
+            return $this->error('Choose a range of up to 3 years.', 422);
+        }
+        $group = $data['group'] ?? 'day';
+        $branchId = $this->effectiveBranchId($request);
+        $businessType = $this->effectiveBusinessType($request);
+        $start = $from->copy()->utc();
+        $end = $to->copy()->endOfDay()->utc();
+        $day = fn (string $column) => $this->shopDateSql($column, $from->utcOffset());
+
+        $sales = Sale::revenueCounted()
+            ->when($branchId, fn($q) => $q->where('branch_id', $branchId))
+            ->when($businessType, fn($q) => $this->scopeSalesToBusinessType($q, $businessType))
+            ->whereBetween('completed_at', [$start, $end])
+            ->groupByRaw($day('completed_at'))
+            ->selectRaw($day('completed_at') . ' as shop_day, SUM(total) as revenue, COUNT(*) as transactions')
+            ->get()
+            ->keyBy(fn($row) => substr((string) $row->shop_day, 0, 10));
+
+        $refunds = DB::table('refund_items')
+            ->join('refunds', 'refunds.id', '=', 'refund_items.refund_id')
+            ->join('sales', 'sales.id', '=', 'refunds.sale_id')
+            ->where('refunds.status', 'completed')
+            ->when($branchId, fn($q) => $q->where('sales.branch_id', $branchId))
+            ->when($businessType, fn($q) => $this->scopeSalesToBusinessType($q, $businessType, 'sales'))
+            ->whereBetween('refunds.completed_at', [$start, $end])
+            ->groupByRaw($day('refunds.completed_at'))
+            ->selectRaw($day('refunds.completed_at') . ' as shop_day, COALESCE(SUM(refund_items.amount), 0) as amount')
+            ->get()
+            ->mapWithKeys(fn($row) => [substr((string) $row->shop_day, 0, 10) => (float) $row->amount]);
+
+        $points = [];
+        for ($d = $from->copy(); $d->lte($to); $d->addDay()) {
+            $key = $d->toDateString();
+            $period = match ($group) {
+                'week'  => $d->copy()->startOfWeek(\Carbon\CarbonInterface::MONDAY)->toDateString(),
+                'month' => $d->copy()->startOfMonth()->toDateString(),
+                default => $key,
+            };
+            // A period cut by the range runs from its first day in it to its last.
+            $points[$period] ??= ['date' => $key, 'end' => $key, 'revenue' => 0.0, 'transactions' => 0];
+            $points[$period]['end'] = $key;
+            $points[$period]['revenue'] += (float) ($sales[$key]->revenue ?? 0) - ($refunds[$key] ?? 0);
+            $points[$period]['transactions'] += (int) ($sales[$key]->transactions ?? 0);
+        }
+
+        return $this->success([
+            'group' => $group,
+            'from' => $from->toDateString(),
+            'to' => $to->toDateString(),
+            'points' => array_values(array_map(fn($p) => [...$p, 'revenue' => round($p['revenue'], 2)], $points)),
+        ]);
+    }
+
+    /**
+     * SQL for the shop's calendar date of a UTC timestamp column, $offsetMinutes
+     * ahead of UTC (Harare: 120, all year). The integer is built into the SQL
+     * because it's grouped on as well as selected.
+     */
+    private function shopDateSql(string $column, int $offsetMinutes): string
+    {
+        $minutes = (int) $offsetMinutes;
+        return match (DB::connection()->getDriverName()) {
+            'pgsql'            => "DATE({$column} + INTERVAL '{$minutes} minutes')",
+            'mysql', 'mariadb' => "DATE(DATE_ADD({$column}, INTERVAL {$minutes} MINUTE))",
+            'sqlsrv'           => "CAST(DATEADD(minute, {$minutes}, {$column}) AS date)",
+            default            => "DATE({$column}, '" . ($minutes >= 0 ? '+' : '') . "{$minutes} minutes')",
+        };
+    }
+
+    /**
+     * GET /reports/stock-movement?from=&to=[&warehouse_id=][&category_id=] —
+     * Inventory Transactions Movement: each product's opening stock, sales,
+     * GRV, transfers, adjustments, issues (and production) and closing stock
+     * over the shop's days from–to (a day, a week, a month). See StockMovements.
+     */
+    public function stockMovement(Request $request): \Illuminate\Http\JsonResponse
+    {
+        $data = $request->validate([
+            'from'         => 'required|date_format:Y-m-d',
+            'to'           => 'required|date_format:Y-m-d|after_or_equal:from',
+            'warehouse_id' => 'nullable|integer|exists:warehouses,id',
+            'category_id'  => 'nullable|integer',
+        ]);
+        $zone = ShopTime::zone();
+        $from = \Illuminate\Support\Carbon::parse($data['from'], $zone)->startOfDay();
+        $to = \Illuminate\Support\Carbon::parse($data['to'], $zone)->startOfDay();
+        if ($from->diffInDays($to) > 400) {
+            return $this->error('Choose up to a year at a time.', 422);
+        }
+
+        $branchId = $this->effectiveBranchId($request);
+        $businessType = $this->effectiveBusinessType($request);
+        $warehouseIds = null;
+        if (! empty($data['warehouse_id'])) {
+            $warehouse = \App\Models\Warehouse::findOrFail($data['warehouse_id']);
+            if ($branchId && (int) $warehouse->branch_id !== (int) $branchId) {
+                return $this->error('That warehouse belongs to another branch.', 403);
+            }
+            $warehouseIds = [$warehouse->id];
+        } elseif ($branchId) {
+            $warehouseIds = \App\Models\Warehouse::where('branch_id', $branchId)->pluck('id')->all();
+        }
+
+        $report = \App\Support\StockMovements::report($from, $to, $warehouseIds, fn ($q) => $q
+            // The branch's products, and any an older import left without one.
+            ->when($branchId, fn ($q) => $q->where(fn ($q) => $q->where('branch_id', $branchId)->orWhereNull('branch_id')))
+            ->when($businessType, fn ($q) => $this->scopeProductsToBusinessType($q, $businessType))
+            ->when($data['category_id'] ?? null, fn ($q, $categoryId) => $q->where('category_id', $categoryId)));
+
+        return $this->success(['from' => $from->toDateString(), 'to' => $to->toDateString(), ...$report]);
     }
 
     public function salesReport(Request $request): \Illuminate\Http\JsonResponse

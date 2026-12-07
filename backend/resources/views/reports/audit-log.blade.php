@@ -156,6 +156,6 @@
 <p>No audit log entries match the selected filters.</p>
 @endforelse
 
-<div class="footer">Core POS &middot; Audit Log Report &middot; {{ now()->format('d M Y H:i') }}</div>
+<div class="footer">Core POS &middot; Audit Log Report &middot; {{ now()->setTimezone($tz ?? config('app.timezone'))->format('d M Y H:i') }}</div>
 </body>
 </html>

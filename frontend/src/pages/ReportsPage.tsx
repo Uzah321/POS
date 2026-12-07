@@ -13,10 +13,11 @@ import { exportToExcel } from '../utils/excel';
 import {
   SalesByTableReport, SalesByWaiterReport, PaymentsReport, DayComparisonReport, DiscountsVoidsReport,
 } from '../components/reports/OperationsReports';
+import StockMovementReport from '../components/reports/StockMovementReport';
 
-const tabs = ['Sales', 'Sales by Table', 'Sales by Waiter', 'Payments', 'Day Comparison', 'Discounts & Voids', 'Profit & Loss', 'Inventory', 'Cashier Performance', 'Category Report', 'Daily Summary', 'Monthly Report', 'Stock Variances', 'Weighing Scales', 'Branch Consolidation', 'Cashup History', 'Day End History'];
+const tabs = ['Sales', 'Sales by Table', 'Sales by Waiter', 'Payments', 'Day Comparison', 'Discounts & Voids', 'Profit & Loss', 'Inventory', 'Stock Movement', 'Cashier Performance', 'Category Report', 'Daily Summary', 'Monthly Report', 'Stock Variances', 'Weighing Scales', 'Branch Consolidation', 'Cashup History', 'Day End History'];
 // These report tabs carry their own Excel export (see OperationsReports).
-const SELF_EXPORTING_TABS = ['Sales by Table', 'Sales by Waiter', 'Payments', 'Day Comparison', 'Discounts & Voids'];
+const SELF_EXPORTING_TABS = ['Sales by Table', 'Sales by Waiter', 'Payments', 'Day Comparison', 'Discounts & Voids', 'Stock Movement'];
 
 function printCashupReport(records: any[], from: string, to: string, fmt: (n: number) => string) {
   const statusColor = (s: string) => ({ pending: '#b45309', approved: '#16a34a', rejected: '#dc2626' }[s] ?? '#6b7280');
@@ -296,7 +297,7 @@ export default function ReportsPage() {
             ))}
           </select>
         )}
-        {['Inventory', 'Stock Variances'].includes(tab) && (
+        {['Inventory', 'Stock Movement', 'Stock Variances'].includes(tab) && (
           <>
             <label className="text-sm text-gray-600">Category:</label>
             <select value={categoryId} onChange={(e) => setCategoryId(e.target.value)} className="border border-gray-200 rounded-lg px-3 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-amber-500">
@@ -384,6 +385,7 @@ export default function ReportsPage() {
       )}
 
       {tab === 'Sales by Table' && <SalesByTableReport from={from} to={to} branchId={branchId} />}
+      {tab === 'Stock Movement' && <StockMovementReport branchId={branchId} categoryId={categoryId} />}
       {tab === 'Sales by Waiter' && <SalesByWaiterReport from={from} to={to} branchId={branchId} />}
       {tab === 'Payments' && <PaymentsReport from={from} to={to} branchId={branchId} />}
       {tab === 'Day Comparison' && <DayComparisonReport branchId={branchId} />}

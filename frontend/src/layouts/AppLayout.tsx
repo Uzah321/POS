@@ -21,6 +21,8 @@ import { useDBSync } from '../hooks/useDBSync';
 import { db } from '../lib/db';
 import { authApi, currenciesApi, salesApi, settingsApi } from '../api';
 import LicenseBanner from '../components/LicenseBanner';
+import ClockBanner from '../components/ClockBanner';
+import { useActualTime, inShopZone, formatShopDate, formatShopTime } from '../lib/clock';
 import NotificationBell from '../components/ui/NotificationBell';
 import { TopbarSlotContext } from './TopbarSlot';
 import { effectiveShop } from '../lib/shops';
@@ -206,13 +208,9 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
   // two bars read as one continuous toolbar instead of repeating the same info.
   const isCashierRegisterPage = location.pathname === '/cashier';
 
-  // Live clock for the POS info strip merged into the top nav
-  const [currentTime, setCurrentTime] = useState(new Date());
-  useEffect(() => {
-    if (!isPosPage) return;
-    const t = setInterval(() => setCurrentTime(new Date()), 1000);
-    return () => clearInterval(t);
-  }, [isPosPage]);
+  // Live clock for the POS info strip merged into the top nav: the actual
+  // time in the shop's time zone, as receipts print it (lib/clock).
+  const currentTime = useActualTime(isPosPage);
 
   // Arrow-up/down scroll whichever panel the user is actually in — the main
   // workspace normally, but a modal's own list/table instead when one is open.
@@ -538,8 +536,8 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
               <div className="hidden xl:flex items-center gap-2.5 rounded-xl px-3 h-11 flex-shrink-0" style={{ background: '#16305e' }}>
                 <CalendarDays size={18} className="text-blue-200" />
                 <span className="leading-tight">
-                  <span className="block text-[10px] text-blue-200/80 whitespace-nowrap">{currentTime.toLocaleDateString('en-GB', { weekday: 'short', day: '2-digit', month: 'short', year: 'numeric' })}</span>
-                  <span className="block text-xs font-bold tabular-nums">{currentTime.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', second: '2-digit' })}</span>
+                  <span className="block text-[10px] text-blue-200/80 whitespace-nowrap">{currentTime.toLocaleDateString('en-GB', inShopZone({ weekday: 'short', day: '2-digit', month: 'short', year: 'numeric' }))}</span>
+                  <span className="block text-xs font-bold tabular-nums">{formatShopTime(currentTime)}</span>
                 </span>
               </div>
             </div>
@@ -626,8 +624,8 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
                 </div>
               ))}
               <div className="px-2.5 py-1.5 flex flex-col justify-center whitespace-nowrap border-l border-slate-700">
-                <span className="text-[9px] text-slate-400 uppercase tracking-wide leading-none">{currentTime.toLocaleDateString('en-ZA')}</span>
-                <span className="font-bold text-xs leading-tight mt-0.5 tabular-nums">{currentTime.toLocaleTimeString('en-ZA', { hour: '2-digit', minute: '2-digit', second: '2-digit' })}</span>
+                <span className="text-[9px] text-slate-400 uppercase tracking-wide leading-none">{formatShopDate(currentTime)}</span>
+                <span className="font-bold text-xs leading-tight mt-0.5 tabular-nums">{formatShopTime(currentTime)}</span>
               </div>
             </div>
           ) : isCashierRegisterPage ? (
@@ -752,6 +750,7 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
             <main> lets content grow to its natural size and scrolls the whole page instead of
             the page's own internal scroll regions. */}
         <LicenseBanner />
+        <ClockBanner />
         <KeyboardShortcuts open={showShortcuts} onOpenChange={setShowShortcuts} destinations={shortcutDestinations} />
         <main ref={mainRef} className="app-workspace flex-1 flex flex-col overflow-y-auto overscroll-contain p-3 sm:p-5 lg:p-6">
           <TopbarSlotContext.Provider value={topbarSlotEl}>

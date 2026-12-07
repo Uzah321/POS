@@ -7,6 +7,7 @@ use App\Models\Product;
 use App\Models\Refund;
 use App\Models\Sale;
 use App\Models\Setting;
+use App\Support\ShopTime;
 use Illuminate\Support\Collection;
 
 /**
@@ -29,7 +30,7 @@ class GoFiscalReceiptBuilder
         $hsDefault = $this->defaultHsCode();
         $taxEnabled = filter_var(Setting::get('tax_enabled', false), FILTER_VALIDATE_BOOLEAN);
         $globalRate = (float) Setting::get('tax_rate', 0);
-        $date = ($sale->created_at ?? now())->toDateString();
+        $date = ShopTime::local($sale->created_at ?? now())->toDateString(); // the shop's day, not UTC's
 
         $lines = [];
         $discounts = [];   // tax code => amount
@@ -95,7 +96,7 @@ class GoFiscalReceiptBuilder
         $hsDefault = $this->defaultHsCode();
         $taxEnabled = filter_var(Setting::get('tax_enabled', false), FILTER_VALIDATE_BOOLEAN);
         $globalRate = (float) Setting::get('tax_rate', 0);
-        $date = ($refund->created_at ?? now())->toDateString();
+        $date = ShopTime::local($refund->created_at ?? now())->toDateString();
 
         $lines = [];
         $kept = []; // tax code => [amount, HS code, taxID]

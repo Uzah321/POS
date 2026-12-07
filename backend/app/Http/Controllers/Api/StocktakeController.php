@@ -3,9 +3,12 @@ namespace App\Http\Controllers\Api;
 use App\Models\Stocktake;
 use App\Models\StocktakeItem;
 use App\Models\Stock;
+use App\Models\StockAdjustment;
+use App\Models\StockAdjustmentItem;
 use App\Models\IngredientStock;
 use App\Models\Warehouse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 
 class StocktakeController extends BaseApiController {
@@ -64,29 +67,62 @@ class StocktakeController extends BaseApiController {
     }
     public function complete(Request $request, Stocktake $stocktake) {
         if ($stocktake->status==='completed') return $this->error('Already completed', 422);
-        foreach($stocktake->items as $item) {
-            if (is_null($item->counted_qty)) continue;
+        DB::transaction(function () use ($request, $stocktake) {
+            // What each count changes a product's stock by is recorded as a
+            // correction, one per warehouse (reference STK-…-W{id}): the Stock
+            // Movement report's Adjusted Qty on the day it was completed.
+            $adjustments = [];
+            $setCounted = function (Stock $stock, float $counted) use (&$adjustments, $request, $stocktake) {
+                $before = (float) $stock->quantity;
+                $stock->quantity = $counted;
+                $stock->save();
+                if (abs($counted - $before) < 0.0000001) {
+                    return;
+                }
+                $adjustments[$stock->warehouse_id] ??= StockAdjustment::create([
+                    'reference'    => "{$stocktake->reference}-W{$stock->warehouse_id}",
+                    'warehouse_id' => $stock->warehouse_id,
+                    'user_id'      => $request->user()->id,
+                    'type'         => 'correction',
+                    'reason'       => "Stocktake {$stocktake->reference}",
+                ]);
+                StockAdjustmentItem::create([
+                    'stock_adjustment_id' => $adjustments[$stock->warehouse_id]->id,
+                    'product_id'          => $stock->product_id,
+                    'product_variant_id'  => $stock->product_variant_id,
+                    'quantity_before'     => $before,
+                    'quantity_adjusted'   => $counted - $before,
+                    'quantity_after'      => $counted,
+                    'cost_price'          => (float) ($stock->product?->cost_price ?? 0),
+                ]);
+            };
+            foreach($stocktake->items as $item) {
+                if (is_null($item->counted_qty)) continue;
 
-            if ($item->ingredient_stock_id) {
-                IngredientStock::where('id', $item->ingredient_stock_id)->update(['quantity' => $item->counted_qty]);
-            } elseif ($item->ingredient_id) {
-                // Legacy ingredient line without a stock_id — shouldn't occur for
-                // items created after this feature shipped, but mirrors the
-                // product fallback below just in case.
-                $wIds = Warehouse::where('branch_id', $stocktake->branch_id)->pluck('id');
-                IngredientStock::where('ingredient_id', $item->ingredient_id)->whereIn('warehouse_id', $wIds)->update(['quantity' => $item->counted_qty]);
-            } elseif ($item->stock_id) {
-                // Update exactly the stock row this line was counted from — a product
-                // with more than one warehouse/batch row gets one line per row, and
-                // each must only touch its own row, not every row sharing product_id.
-                Stock::where('id', $item->stock_id)->update(['quantity' => $item->counted_qty]);
-            } else {
-                // Legacy stocktake items created before stock_id existed.
-                $wIds = Warehouse::where('branch_id', $stocktake->branch_id)->pluck('id');
-                Stock::where('product_id', $item->product_id)->whereIn('warehouse_id', $wIds)->update(['quantity' => $item->counted_qty]);
+                if ($item->ingredient_stock_id) {
+                    IngredientStock::where('id', $item->ingredient_stock_id)->update(['quantity' => $item->counted_qty]);
+                } elseif ($item->ingredient_id) {
+                    // Legacy ingredient line without a stock_id — shouldn't occur for
+                    // items created after this feature shipped, but mirrors the
+                    // product fallback below just in case.
+                    $wIds = Warehouse::where('branch_id', $stocktake->branch_id)->pluck('id');
+                    IngredientStock::where('ingredient_id', $item->ingredient_id)->whereIn('warehouse_id', $wIds)->update(['quantity' => $item->counted_qty]);
+                } elseif ($item->stock_id) {
+                    // Update exactly the stock row this line was counted from — a product
+                    // with more than one warehouse/batch row gets one line per row, and
+                    // each must only touch its own row, not every row sharing product_id.
+                    $stock = Stock::find($item->stock_id);
+                    if ($stock) $setCounted($stock, (float) $item->counted_qty);
+                } else {
+                    // Legacy stocktake items created before stock_id existed.
+                    $wIds = Warehouse::where('branch_id', $stocktake->branch_id)->pluck('id');
+                    foreach (Stock::where('product_id', $item->product_id)->whereIn('warehouse_id', $wIds)->get() as $stock) {
+                        $setCounted($stock, (float) $item->counted_qty);
+                    }
+                }
             }
-        }
-        $stocktake->update(['status'=>'completed']);
+            $stocktake->update(['status'=>'completed', 'completed_at'=>now()]);
+        });
         return $this->success($stocktake->fresh(), 'Stocktake completed — stock levels updated');
     }
 }

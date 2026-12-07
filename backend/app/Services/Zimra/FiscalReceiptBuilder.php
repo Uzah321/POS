@@ -8,6 +8,7 @@ use App\Models\FiscalTaxMapping;
 use App\Models\Refund;
 use App\Models\Sale;
 use App\Models\Setting;
+use App\Support\ShopTime;
 use Illuminate\Support\Collection;
 
 /**
@@ -40,7 +41,8 @@ class FiscalReceiptBuilder
         $receiptTaxes = $this->buildReceiptTaxes($taxGroups, $discountLines);
         $receiptPayments = $this->buildReceiptPayments($sale->payments);
 
-        $receiptDate = ($sale->completed_at ?? $sale->created_at)->format('Y-m-d\TH:i:s');
+        // ZIMRA takes the shop's local time (stored times are UTC: as they were, receipts went 2 hours early).
+        $receiptDate = ShopTime::local($sale->completed_at ?? $sale->created_at)->format('Y-m-d\TH:i:s');
 
         $deviceSignature = $this->signReceipt(
             device: $device,
@@ -94,7 +96,7 @@ class FiscalReceiptBuilder
         $receiptTaxes = $this->buildReceiptTaxes($taxGroups, []);
         $receiptTotal = -abs(self::cents($refund->amount));
 
-        $receiptDate = ($refund->completed_at ?? $refund->created_at)->format('Y-m-d\TH:i:s');
+        $receiptDate = ShopTime::local($refund->completed_at ?? $refund->created_at)->format('Y-m-d\TH:i:s');
 
         $deviceSignature = $this->signReceipt(
             device: $device,

@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Api;
 
 use App\Models\Category;
+use App\Models\FeedbackPhoto;
 use App\Models\Product;
 use Symfony\Component\HttpFoundation\Response;
 
@@ -22,6 +23,12 @@ class ImageController extends BaseApiController
     public function category(Category $category): Response
     {
         return $this->serve($category->getRawOriginal('image'));
+    }
+
+    /** A photo on the "Scan to rate us" page. */
+    public function feedbackPhoto(FeedbackPhoto $photo): Response
+    {
+        return $this->serve($photo->getRawOriginal('image'));
     }
 
     private function serve(?string $raw): Response

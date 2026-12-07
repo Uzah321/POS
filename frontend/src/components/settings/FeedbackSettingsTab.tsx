@@ -1,6 +1,8 @@
 import { useMemo, useState } from 'react';
-import { useQuery } from '@tanstack/react-query';
-import { ArrowUp, Copy, ExternalLink, Image as ImageIcon, Loader2, Search, Star, X } from 'lucide-react';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { ArrowUp, Copy, ExternalLink, Image as ImageIcon, ImagePlus, Loader2, Search, Star, X } from 'lucide-react';
+import { feedbackApi } from '../../api';
+import { loadImage } from '../../lib/companyLogo';
 import toast from 'react-hot-toast';
 import { Field, Section, ToggleRow } from './SettingsUI';
 import { field, isOn } from './settingsValues';
@@ -13,6 +15,93 @@ import {
 import { buildRatePreviewHtml } from '../../lib/hardware/printer';
 
 interface PickProduct { id: number; name: string; image?: string | null; selling_price?: string | number }
+interface PagePhoto { id: number; image: string }
+
+const MAX_PHOTOS = 6;
+
+/** A photo made small enough for a phone: at most 1280 px across, as a JPEG on white. */
+async function photoDataUrl(file: File): Promise<string> {
+  const objectUrl = URL.createObjectURL(file);
+  try {
+    const img = await loadImage(objectUrl);
+    const scale = Math.min(1, 1280 / Math.max(img.naturalWidth, img.naturalHeight));
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.max(1, Math.round(img.naturalWidth * scale));
+    canvas.height = Math.max(1, Math.round(img.naturalHeight * scale));
+    const ctx = canvas.getContext('2d')!;
+    ctx.fillStyle = '#fff';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+    return canvas.toDataURL('image/jpeg', 0.85);
+  } finally {
+    URL.revokeObjectURL(objectUrl);
+  }
+}
+
+/**
+ * The shop's photos on the rating page — the first behind the heading, the
+ * rest to swipe through. Saved as soon as they're added (not with Save Changes).
+ */
+function PagePhotos() {
+  const qc = useQueryClient();
+  const { data: photos = [], isLoading } = useQuery<PagePhoto[]>({
+    queryKey: ['feedback-photos'],
+    queryFn: () => feedbackApi.photos().then((r) => r.data.data),
+  });
+  const refresh = () => qc.invalidateQueries({ queryKey: ['feedback-photos'] });
+  const failed = (err: unknown) => toast.error((err as { response?: { data?: { message?: string } } })?.response?.data?.message ?? 'That photo could not be saved');
+
+  const add = useMutation({
+    mutationFn: async (files: File[]) => {
+      for (const file of files.slice(0, MAX_PHOTOS - photos.length)) {
+        await feedbackApi.addPhoto(await photoDataUrl(file));
+      }
+    },
+    onSuccess: () => toast.success('Added to the rating page'),
+    onError: failed,
+    onSettled: refresh,
+  });
+  const remove = useMutation({ mutationFn: (id: number) => feedbackApi.removePhoto(id), onError: failed, onSettled: refresh });
+  const first = useMutation({
+    mutationFn: (id: number) => feedbackApi.orderPhotos([id, ...photos.map((p) => p.id).filter((x) => x !== id)]),
+    onError: failed,
+    onSettled: refresh,
+  });
+
+  return (
+    <div>
+      <p className="text-sm font-semibold text-gray-700">Photos on the page</p>
+      <p className="mt-0.5 text-xs text-gray-400">
+        Your counter, your meat, your shop. The first one sits behind the heading and the others swipe past under the stars. Up to {MAX_PHOTOS}; saved as soon as you add them.
+      </p>
+      <div className="mt-3 grid grid-cols-3 gap-2 sm:grid-cols-6">
+        {photos.map((p, i) => (
+          <div key={p.id} className="group relative aspect-[4/3] overflow-hidden bg-gray-100">
+            <img src={p.image} alt="" className="h-full w-full object-cover" />
+            {i === 0 && <span className="absolute left-0 top-0 bg-black/70 px-1.5 py-0.5 text-[10px] font-semibold text-white">Behind the heading</span>}
+            <div className="absolute inset-x-0 bottom-0 flex justify-end gap-1 bg-gradient-to-t from-black/60 to-transparent p-1">
+              {i > 0 && (
+                <button type="button" title="Put it behind the heading" aria-label="Put it behind the heading" disabled={first.isPending} onClick={() => first.mutate(p.id)} className="bg-white/90 p-1 text-gray-700 hover:bg-white">
+                  <ArrowUp size={13} className="-rotate-90" />
+                </button>
+              )}
+              <button type="button" title="Remove" aria-label="Remove photo" disabled={remove.isPending} onClick={() => remove.mutate(p.id)} className="bg-white/90 p-1 text-red-600 hover:bg-white">
+                <X size={13} />
+              </button>
+            </div>
+          </div>
+        ))}
+        {photos.length < MAX_PHOTOS && (
+          <label className={`flex aspect-[4/3] cursor-pointer flex-col items-center justify-center gap-1 bg-gray-50 text-xs font-semibold text-blue-600 hover:bg-blue-50 ${add.isPending || isLoading ? 'pointer-events-none opacity-60' : ''}`}>
+            {add.isPending ? <Loader2 size={18} className="animate-spin" /> : <ImagePlus size={18} />}
+            {add.isPending ? 'Adding…' : 'Add photos'}
+            <input type="file" accept="image/*" multiple className="hidden" onChange={(e) => { const files = Array.from(e.target.files ?? []); e.target.value = ''; if (files.length) add.mutate(files); }} />
+          </label>
+        )}
+      </div>
+    </div>
+  );
+}
 
 /**
  * Settings > Customer Feedback: "Scan to rate us" — the QR code at the bottom
@@ -131,10 +220,12 @@ export default function FeedbackSettingsTab({ values, edit }: {
             </div>
           </div>
 
+          <PagePhotos />
+
           <div>
             <p className="text-sm font-semibold text-gray-700">Products on the rating page</p>
             <p className="mt-0.5 text-xs text-gray-400">
-              Pick up to {FEEDBACK_MAX_PRODUCTS}, in the order to show them. Leave it empty to show your best sellers of the last 60 days that have a picture.
+              Pick up to {FEEDBACK_MAX_PRODUCTS}, in the order to show them. Leave it empty to show your best sellers of the last 60 days, those with a picture first.
             </p>
             {chosen.length > 0 && (
               <ul className="mt-3 divide-y divide-gray-50">

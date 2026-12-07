@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Api;
 
 use App\Models\CustomerFeedback;
+use App\Models\FeedbackPhoto;
 use App\Models\Product;
 use App\Models\Setting;
 use App\Support\Feedback;
@@ -49,6 +50,7 @@ class FeedbackController extends BaseApiController
             'accent' => $text('feedback_accent') ?? Feedback::DEFAULT_ACCENT,
             'tags' => Feedback::TAGS,
             'currency_symbol' => $text('currency_symbol') ?? '$',
+            'photos' => FeedbackPhoto::inOrder()->get()->map(fn (FeedbackPhoto $p) => $p->image)->all(),
             'products' => Feedback::products($sale?->branch_id),
             'receipt' => $sale ? [
                 'date' => ShopTime::local($sale->completed_at ?? $sale->created_at)->toDateString(),
@@ -168,5 +170,45 @@ class FeedbackController extends BaseApiController
         $feedback->delete();
 
         return $this->success(null, 'Rating deleted');
+    }
+
+    /** GET /feedback/photos — Settings > Customer Feedback: the page's photos, in order. */
+    public function photos(): JsonResponse
+    {
+        return $this->success(FeedbackPhoto::inOrder()->get(['id', 'image', 'sort_order']));
+    }
+
+    /** POST /feedback/photos {image: data URL} — a photo added to the page, last. Saved at once. */
+    public function addPhoto(Request $request): JsonResponse
+    {
+        $data = $request->validate([
+            // A JPEG or PNG the browser has already made smaller (~1280 px across); 2 MB of text at most.
+            'image' => ['required', 'string', 'max:2800000', 'regex:#^data:image/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$#'],
+        ]);
+        if (FeedbackPhoto::count() >= Feedback::MAX_PHOTOS) {
+            return $this->error('The page takes up to ' . Feedback::MAX_PHOTOS . ' photos. Remove one first.', 422);
+        }
+        $photo = FeedbackPhoto::create(['image' => $data['image'], 'sort_order' => (int) FeedbackPhoto::max('sort_order') + 1]);
+
+        return $this->success($photo->only(['id', 'image', 'sort_order']), 'Photo added', 201);
+    }
+
+    /** POST /feedback/photos/order {ids: [...]} — the photos in this order (the first behind the heading). */
+    public function orderPhotos(Request $request): JsonResponse
+    {
+        $data = $request->validate(['ids' => 'required|array', 'ids.*' => 'integer']);
+        foreach (array_values($data['ids']) as $i => $id) {
+            FeedbackPhoto::whereKey($id)->update(['sort_order' => $i + 1]);
+        }
+
+        return $this->photos();
+    }
+
+    /** DELETE /feedback/photos/{photo} */
+    public function removePhoto(FeedbackPhoto $photo): JsonResponse
+    {
+        $photo->delete();
+
+        return $this->success(null, 'Photo removed');
     }
 }

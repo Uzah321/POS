@@ -30,6 +30,9 @@ final class Feedback
     /** The most products the page shows. */
     public const MAX_PRODUCTS = 8;
 
+    /** The most photos of the shop the page shows (Settings > Customer Feedback). */
+    public const MAX_PHOTOS = 6;
+
     public static function enabled(): bool
     {
         return filter_var(Setting::get('feedback_enabled', false), FILTER_VALIDATE_BOOLEAN);
@@ -61,8 +64,8 @@ final class Feedback
 
     /**
      * The products on the rating page: those picked in Settings, or else the
-     * branch's best sellers of the last 60 days that have a picture (or, in a
-     * new shop, the newest with one).
+     * branch's best sellers of the last 60 days, those with a picture first
+     * (or, in a shop with no sales yet, the newest with a picture).
      *
      * @return list<array{id:int,name:string,image:?string,price:float,per_kg:bool,category:?string}>
      */
@@ -90,8 +93,13 @@ final class Feedback
                 ->map(fn ($id) => (int) $id)
                 ->all();
             // Only the ids: each picture is stored inline and can be large.
+            $shownIds = $shown()->whereIn('id', $best)->pluck('id')->map(fn ($id) => (int) $id)->all();
             $pictured = $withPicture()->whereIn('id', $best)->pluck('id')->map(fn ($id) => (int) $id)->all();
-            $ids = array_values(array_filter($best, fn ($id) => in_array($id, $pictured, true)));
+            // Those with a picture first; the rest still get rated (they show without one).
+            $ids = [
+                ...array_filter($best, fn ($id) => in_array($id, $pictured, true)),
+                ...array_filter($best, fn ($id) => in_array($id, $shownIds, true) && ! in_array($id, $pictured, true)),
+            ];
             if (! $ids) {
                 $ids = $withPicture()->latest('id')->limit(self::MAX_PRODUCTS)->pluck('id')->map(fn ($id) => (int) $id)->all();
             }

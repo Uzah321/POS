@@ -60,18 +60,64 @@ function Stars({ value, onChange, size, label, small }: { value: number; onChang
   );
 }
 
-/** The coloured band across the top, in the shop's page colour. */
+/**
+ * The band across the top: the shop's photos, one after another, under a
+ * shade that runs into the page colour — or, with no photos, the page colour.
+ */
 function Hero({ page, children, tall }: { page: FeedbackPage; children: ReactNode; tall?: boolean }) {
+  const photos = page.photos;
+  const [shown, setShown] = useState(0);
+  useEffect(() => {
+    if (photos.length < 2) return;
+    const timer = setInterval(() => setShown((i) => (i + 1) % photos.length), 5000);
+    return () => clearInterval(timer);
+  }, [photos.length]);
+  const size = tall ? 'pt-14 pb-24' : photos.length ? 'pt-12 pb-24' : 'pt-9 pb-20';
+
+  if (photos.length) {
+    const [r, g, b] = rgb(page.accent).map((c) => Math.round(c * 0.55));
+    return (
+      <header className={`relative overflow-hidden px-6 text-center text-white ${size}`}>
+        {photos.map((src, i) => (
+          <img
+            key={src}
+            src={src}
+            alt=""
+            aria-hidden
+            className="absolute inset-0 h-full w-full object-cover"
+            style={{ opacity: i === shown ? 1 : 0, transform: i === shown ? 'scale(1.08)' : 'scale(1)', transition: 'opacity 1.2s ease, transform 6s ease-out' }}
+          />
+        ))}
+        <div className="absolute inset-0" style={{ background: `linear-gradient(180deg, rgba(0,0,0,0.28) 0%, rgba(0,0,0,0.5) 55%, rgba(${r}, ${g}, ${b}, 0.94) 100%)` }} />
+        <div className="relative [text-shadow:0_1px_10px_rgba(0,0,0,0.45)]">{children}</div>
+      </header>
+    );
+  }
+
   const style: CSSProperties = {
     background: `linear-gradient(150deg, ${page.accent} 0%, ${darker(page.accent)} 100%)`,
     color: textOn(page.accent),
   };
   return (
-    <header style={style} className={`relative overflow-hidden px-6 text-center ${tall ? 'pt-14 pb-24' : 'pt-9 pb-20'}`}>
+    <header style={style} className={`relative overflow-hidden px-6 text-center ${size}`}>
       <Star aria-hidden size={180} strokeWidth={1} className="absolute -right-10 -top-8 rotate-12 opacity-10" />
       <Star aria-hidden size={110} strokeWidth={1} className="absolute -left-8 bottom-2 -rotate-12 opacity-10" />
       <div className="relative">{children}</div>
     </header>
+  );
+}
+
+/** The shop's photos to swipe through. */
+function PhotoStrip({ photos }: { photos: string[] }) {
+  return (
+    <Card className="px-0 pb-4">
+      <h2 className="px-5 text-lg font-black text-stone-900">Fresh from our counter</h2>
+      <div className="mt-3 flex snap-x snap-mandatory gap-3 overflow-x-auto px-5 pb-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+        {photos.map((src) => (
+          <img key={src} src={src} alt="" loading="lazy" className="aspect-[3/2] w-[82%] flex-none snap-center bg-stone-100 object-cover" />
+        ))}
+      </div>
+    </Card>
   );
 }
 
@@ -262,6 +308,9 @@ export default function RatePage() {
   const toggleTag = (tag: string) => setTags((t) => (t.includes(tag) ? t.filter((x) => x !== tag) : [...t, tag]));
   const rateProduct = (id: number, n: number) => setProductStars((s) => ({ ...s, [id]: s[id] === n ? 0 : n }));
   const visit = page.receipt ? visitDay(page.receipt.date) : null;
+  // Products with a picture as cards; the rest (a shop that hasn't added pictures) as a list.
+  const pictured = page.products.filter((p) => p.image);
+  const plain = page.products.filter((p) => !p.image);
   const input = 'w-full bg-stone-50 px-4 py-3 text-base text-stone-900 placeholder:text-stone-400 focus:outline-none';
 
   return (
@@ -311,22 +360,44 @@ export default function RatePage() {
           )}
         </Card>
 
+        {page.photos.length > 1 && <PhotoStrip photos={page.photos} />}
+
         {page.products.length > 0 && (
           <Card>
             <h2 className="text-lg font-black text-stone-900">Our best sellers</h2>
             <p className="mt-0.5 text-xs text-stone-500">Tried any of these? Tap the stars to rate them.</p>
-            <div className="mt-4 grid grid-cols-2 gap-3">
-              {page.products.map((p) => (
-                <ProductCard
-                  key={p.id}
-                  product={p}
-                  symbol={page.currency_symbol}
-                  accent={accent}
-                  stars={productStars[p.id] ?? 0}
-                  onRate={(n) => rateProduct(p.id, n)}
-                />
-              ))}
-            </div>
+            {pictured.length > 0 && (
+              <div className="mt-4 grid grid-cols-2 gap-3">
+                {pictured.map((p) => (
+                  <ProductCard
+                    key={p.id}
+                    product={p}
+                    symbol={page.currency_symbol}
+                    accent={accent}
+                    stars={productStars[p.id] ?? 0}
+                    onRate={(n) => rateProduct(p.id, n)}
+                  />
+                ))}
+              </div>
+            )}
+            {plain.length > 0 && (
+              <ul className="mt-3 divide-y divide-stone-100">
+                {plain.map((p) => (
+                  <li key={p.id} className="flex items-center gap-3 py-3">
+                    <div className="min-w-0 flex-1">
+                      <p className="truncate text-sm font-bold text-stone-900">{p.name}</p>
+                      <p className="text-sm font-black" style={{ color: accent }}>
+                        {page.currency_symbol}{p.price.toFixed(2)}
+                        {p.per_kg && <span className="text-xs font-semibold text-stone-500">/kg</span>}
+                      </p>
+                    </div>
+                    <div className="flex-shrink-0">
+                      <Stars value={productStars[p.id] ?? 0} onChange={(n) => rateProduct(p.id, n)} size={21} label={`Rate ${p.name}`} small />
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            )}
           </Card>
         )}
 

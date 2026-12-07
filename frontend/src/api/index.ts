@@ -189,6 +189,8 @@ export interface FeedbackPage {
   accent: string;
   tags: string[];
   currency_symbol: string;
+  /** The shop's own photos (links), the first behind the heading. */
+  photos: string[];
   products: FeedbackProduct[];
   /** The receipt the link came from, when it names one. */
   receipt: { date: string; rated: boolean } | null;
@@ -212,6 +214,11 @@ export const feedbackApi = {
   /** { days?, rating?, page?, branch_id? } */
   list: (params?: object) => api.get('/feedback', { params }),
   remove: (id: number) => api.delete(`/feedback/${id}`),
+  /** Settings > Customer Feedback: the page's photos ({ id, image: link }), saved as soon as they're added. */
+  photos: () => api.get('/feedback/photos'),
+  addPhoto: (image: string) => api.post('/feedback/photos', { image }, { timeout: 60000 }),
+  orderPhotos: (ids: number[]) => api.post('/feedback/photos/order', { ids }),
+  removePhoto: (id: number) => api.delete(`/feedback/photos/${id}`),
 };
 
 export const weighingScalesApi = {

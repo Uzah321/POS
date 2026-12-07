@@ -117,23 +117,55 @@ class CustomerFeedbackTest extends TestCase
         $this->assertNull(CustomerFeedback::sole()->sale_id);
     }
 
-    public function test_the_page_shows_the_products_picked_or_else_the_best_sellers_with_a_picture(): void
+    public function test_the_page_shows_the_products_picked_or_else_the_best_sellers_pictured_first(): void
     {
         $this->enable();
         foreach ([$this->wors, $this->wors, $this->bones, $this->bones, $this->bones, $this->beef] as $product) {
             $this->sell($product);
         }
 
-        // Soup Bones sell most, but have no picture.
+        // Soup Bones sell most, but have no picture: after those that do, with the
+        // other best sellers (the demo data's, none with a picture).
         $products = $this->getJson('/api/feedback/page')->json('data.products');
-        $this->assertSame(['Boerewors', 'Rump Steak'], array_column($products, 'name'));
+        $this->assertSame(['Boerewors', 'Rump Steak'], array_column(array_slice($products, 0, 2), 'name'));
         $this->assertStringContainsString("/api/products/{$this->wors->id}/image", $products[0]['image']);
         $this->assertSame(6.0, (float) $products[0]['price']);
+        $this->assertGreaterThan(2, count($products));
+        $this->assertLessThanOrEqual(Feedback::MAX_PRODUCTS, count($products));
+        $this->assertSame([null], array_values(array_unique(array_column(array_slice($products, 2), 'image'))));
 
         $this->enable(['feedback_products' => json_encode([$this->bones->id, $this->beef->id])]);
         $products = $this->getJson('/api/feedback/page')->json('data.products');
         $this->assertSame(['Soup Bones', 'Rump Steak'], array_column($products, 'name'));
         $this->assertNull($products[0]['image']);
+    }
+
+    public function test_the_shops_photos_show_on_the_page_in_their_order(): void
+    {
+        $this->enable();
+        $add = fn () => $this->actingAs($this->admin)->postJson('/api/feedback/photos', ['image' => self::PICTURE])->assertCreated()->json('data.id');
+        $first = $add();
+        $second = $add();
+
+        $photos = $this->getJson('/api/feedback/page')->json('data.photos');
+        $this->assertCount(2, $photos);
+        $this->assertStringContainsString("/api/feedback/photos/{$first}/image", $photos[0]);
+        $this->get("/api/feedback/photos/{$first}/image")->assertOk()->assertHeader('Content-Type', 'image/png');
+
+        $this->actingAs($this->admin)->postJson('/api/feedback/photos/order', ['ids' => [$second, $first]])->assertOk();
+        $this->assertStringContainsString("/api/feedback/photos/{$second}/image", $this->getJson('/api/feedback/page')->json('data.photos.0'));
+
+        $this->actingAs($this->admin)->deleteJson("/api/feedback/photos/{$second}")->assertOk();
+        $this->assertCount(1, $this->getJson('/api/feedback/page')->json('data.photos'));
+
+        // Only pictures, at most six, and only for managers.
+        $this->actingAs($this->admin)->postJson('/api/feedback/photos', ['image' => 'data:text/html;base64,PHNjcmlwdD4='])->assertStatus(422);
+        foreach (range(1, 5) as $_) {
+            $add();
+        }
+        $this->actingAs($this->admin)->postJson('/api/feedback/photos', ['image' => self::PICTURE])->assertStatus(422);
+        $cashier = User::create(['name' => 'Till', 'username' => 'till' . uniqid(), 'password' => bcrypt('secret1'), 'is_active' => true]);
+        $this->actingAs($cashier)->postJson('/api/feedback/photos', ['image' => self::PICTURE])->assertForbidden();
     }
 
     public function test_what_cant_be_saved_is_refused(): void

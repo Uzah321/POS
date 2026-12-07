@@ -46,6 +46,7 @@ Route::get('/time', fn () => response()
 // posts these. Public: it's the shop's customers, on their own phones.
 Route::get('/feedback/page', [\App\Http\Controllers\Api\FeedbackController::class, 'page'])->middleware('throttle:60,1');
 Route::post('/feedback', [\App\Http\Controllers\Api\FeedbackController::class, 'store'])->middleware('throttle:10,1');
+Route::get('/feedback/photos/{photo}/image', [\App\Http\Controllers\Api\ImageController::class, 'feedbackPhoto']);
 
 // Downloadable desktop shortcut that opens this Core POS site in the browser,
 // one per kind of computer: .url for Windows, .webloc for Mac, .desktop for
@@ -356,6 +357,11 @@ Route::middleware(['auth:sanctum', 'license'])->group(function () {
         Route::get('/settings/zimra-vat', [\App\Http\Controllers\Api\SettingController::class, 'zimraVat']);
         Route::post('/settings', [\App\Http\Controllers\Api\SettingController::class, 'update']);
         Route::post('/settings/test-email', [\App\Http\Controllers\Api\SettingController::class, 'testEmail'])->middleware('throttle:10,1');
+        // Settings > Customer Feedback: the shop's photos on the rating page.
+        Route::get('/feedback/photos', [\App\Http\Controllers\Api\FeedbackController::class, 'photos']);
+        Route::post('/feedback/photos', [\App\Http\Controllers\Api\FeedbackController::class, 'addPhoto']);
+        Route::post('/feedback/photos/order', [\App\Http\Controllers\Api\FeedbackController::class, 'orderPhotos']);
+        Route::delete('/feedback/photos/{photo}', [\App\Http\Controllers\Api\FeedbackController::class, 'removePhoto']);
         // Settings > WhatsApp
         Route::get('/whatsapp/status', [\App\Http\Controllers\Api\WhatsAppController::class, 'status']);
         Route::post('/whatsapp/templates', [\App\Http\Controllers\Api\WhatsAppController::class, 'submitTemplates'])->middleware('throttle:10,1');

@@ -130,6 +130,30 @@ class FiscalSaleSubmissionTest extends TestCase
         Http::assertSent(fn ($request) => str_contains($request->url(), '/submitReceipt'));
     }
 
+    public function test_a_sale_split_across_currencies_states_payments_that_add_up_to_the_total(): void
+    {
+        $this->fakeSuccessfulZimra();
+
+        // $11.50 paid as two parts that are fractions of a cent in USD (ZiG and
+        // rand at their rates): to the cent one by one they make $11.51.
+        $payload = $this->payload();
+        $payload['payments'] = [
+            ['method' => 'cash', 'amount' => 5.005, 'currency_code' => 'USD'],
+            ['method' => 'card', 'amount' => 6.495, 'currency_code' => 'USD'],
+        ];
+        $this->actingAs($this->user, 'sanctum')->postJson($this->saleUrl(), $payload)->assertStatus(201);
+
+        Http::assertSent(function ($request) {
+            if (! str_contains($request->url(), '/submitReceipt')) {
+                return false;
+            }
+            $payments = $request->data()['receipt']['receiptPayments'];
+
+            return abs(array_sum(array_column($payments, 'paymentAmount')) - $request->data()['receipt']['receiptTotal']) < 0.001
+                && abs($request->data()['receipt']['receiptTotal'] - 11.50) < 0.001;
+        });
+    }
+
     public function test_the_receipt_and_its_fiscal_day_carry_the_shops_local_time(): void
     {
         // 23:30 UTC on the 6th is 01:30 on the 7th in Harare.

@@ -48,8 +48,8 @@ class FactoryReset extends Command
         'fiscal_devices', 'fiscal_days', 'fiscal_receipts', 'fiscal_tax_mappings', 'gofiscal_receipts',
     ];
 
-    /** Settings kept: the licence, the fiscal fields printed on receipts, and GoFiscal's API key and HS code. */
-    private const KEEP_SETTING_PREFIXES = ['license_', 'fiscal_', 'gofiscal_'];
+    /** Settings kept: the licence, the version the site runs (Core or Nexa), the fiscal fields printed on receipts, and GoFiscal's API key and HS code. */
+    private const KEEP_SETTING_PREFIXES = ['license_', 'edition', 'fiscal_', 'gofiscal_'];
 
     /** @var array<string, \Closure(Builder): Builder> Tables only partly erased: narrows a query to the rows that go. */
     private array $partial = [];

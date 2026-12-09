@@ -2,7 +2,7 @@ import { Fragment, useState, useRef, useEffect } from 'react';
 import { createPortal } from 'react-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { salesApi, settingsApi, weighingScalesApi, usersApi, tablesApi } from '../api';
-import type { CartItem, HeldOrder } from '../stores/cartStore';
+import type { CartItem, CartSplitPayment, HeldOrder } from '../stores/cartStore';
 import { useCartStore, unsentKitchenItems, shownPrice } from '../stores/cartStore';
 import { usePosUIStore } from '../stores/posUIStore';
 import { useAuthStore } from '../stores/authStore';
@@ -10,7 +10,8 @@ import { useCurrencyStore } from '../stores/currencyStore';
 import { useHardwareStore } from '../stores/hardwareStore';
 import { useBarcodeScanner } from '../hooks/useBarcodeScanner';
 import { useSelectedRegister } from '../hooks/useSelectedRegister';
-import { buildReceiptDataFromSale, printReceipt, printKitchenTicket, resolveReceiptPrintMode, kitchenOrderLabel, kitchenLinesFor, drawerOpensFor } from '../lib/hardware/printer';
+import { buildReceiptDataFromSale, printReceipt, printKitchenTicket, resolveReceiptPrintMode, kitchenOrderLabel, kitchenLinesFor, drawerOpensFor, type ReceiptSplitChange, type ReceiptSplitPart } from '../lib/hardware/printer';
+import { amountOf, exactFor, rateOf, splitCurrencies, summariseSplit, symbolOf, type SplitMethod, type SplitPart } from '../lib/splitTender';
 import { actualNow } from '../lib/clock';
 import { useKitchenStations } from '../hooks/useKitchenStations';
 import { companyLogo } from '../lib/companyLogo';
@@ -19,6 +20,7 @@ import PrinterButton from '../components/hardware/PrinterButton';
 import { broadcastCart } from '../lib/hardware/customerDisplay';
 import LoyaltyCheckoutPanel, { type LoyaltyRedeem } from '../components/pos/LoyaltyCheckoutPanel';
 import { cleanCard, looksLikeCard, loyaltyEnabled, paidWithPoints } from '../lib/loyalty';
+import { productFullName, productName } from '../lib/edition';
 import LoyaltyCardDialog from '../components/pos/LoyaltyCardDialog';
 import { useScaleReading, getScaleReading, toKg, ensureScalesAutoConnected, type ScaleDevice } from '../lib/hardware/scale';
 import { db } from '../lib/db';
@@ -51,6 +53,9 @@ import toast from 'react-hot-toast';
 const SHORTCUTS = 'F2 Search · F4 Qty (type it first) · F5 Clear · F8 Hold · F9 or F10 Pay · in Pay: 1/2/3 Cash/Card/Mobile, Enter to process';
 
 const NO_POINTS: LoyaltyRedeem = { points: 0, value: 0 };
+
+/** A payment as the till sends it: in USD, and — for a split part — the currency it was taken in. */
+type SalePaymentLine = { method: string; amount: number; points?: number; card?: string; currency_code?: string; exchange_rate?: number };
 
 const PAYMENT_METHODS = [
   { value: 'cash', label: 'Cash', icon: Banknote, activeClass: 'bg-emerald-600 border-emerald-600 text-white shadow-md shadow-emerald-200' },
@@ -224,7 +229,7 @@ export default function POSPage() {
   const { registerId, registers: fiscalRegisters, needsSelection: needsRegisterSelection, selectRegister } = useSelectedRegister(branchId);
   const hw = useHardwareStore();
   usePrinterReconnect();
-  const { activeCurrency } = useCurrencyStore();
+  const { activeCurrency, currencies: allCurrencies } = useCurrencyStore();
   const currency = activeCurrency?.symbol ?? '$';
   // Registered weighing scales — a store can run several (one per
   // department), each owning its own list of products (product.scale_id).
@@ -281,7 +286,7 @@ export default function POSPage() {
     // tax) reaches it without a reload.
     refetchInterval: 60 * 1000,
   });
-  const storeName = storeSettings?.company_name || 'Core';
+  const storeName = storeSettings?.company_name || productName();
 
   const storeAddress = user?.branch?.address || storeSettings?.company_address;
   const storePhone = user?.branch?.phone || storeSettings?.company_phone;
@@ -540,6 +545,8 @@ export default function POSPage() {
     discount: number;
     paymentMethod: string;
     cashTendered: string;
+    /** A split sale: each part as it was paid, in its own currency, and the change in the currency it was given in. */
+    split?: { parts: ReceiptSplitPart[]; change?: ReceiptSplitChange };
     orderType: 'sit_in' | 'takeaway' | 'delivery';
     customerName: string;
     tableNumber: string;
@@ -665,6 +672,8 @@ export default function POSPage() {
           paymentMethod: snapPayMethod,
           amountTendered: snapPayMethod === 'cash' ? parseFloat(snapTendered) || snapTotal : undefined,
           change: snapPayMethod === 'cash' ? Math.max(0, (parseFloat(snapTendered) || 0) - snapTotal) : undefined,
+          splitPayments: snap?.split?.parts,
+          splitChange: snap?.split?.change,
           itemsFallback: (snap?.items ?? []).map((item) => ({
             name: item.name,
             qty: item.quantity,
@@ -709,7 +718,9 @@ export default function POSPage() {
       broadcastCart({
         type: 'thankyou', storeName, currency,
         total: snap?.total,
-        change: snapPayMethod === 'cash' ? Math.max(0, (parseFloat(snapTendered) || 0) - snapTotal) : undefined,
+        change: snapPayMethod === 'cash' ? Math.max(0, (parseFloat(snapTendered) || 0) - snapTotal)
+          // The customer display shows the till's currency: split change given in another one isn't shown there.
+          : snap?.split?.change && snap.split.change.code === activeCurrency?.code ? snap.split.change.amount : undefined,
       });
       setTimeout(() => broadcastCart({ type: 'idle', storeName, currency }), 4000);
       saleSnapshotRef.current = null;
@@ -798,7 +809,7 @@ export default function POSPage() {
   // "Pay & Close Tab" — syncs any last unsynced lines, takes payment, and
   // settles the table's open Sale (SaleController::closeTab), freeing the table.
   const closeTabMutation = useMutation({
-    mutationFn: async (vars: { saleId: number; unsyncedItems: CartItem[]; payments: Array<{ method: string; amount: number; points?: number }>; customerId: number | null }) => {
+    mutationFn: async (vars: { saleId: number; unsyncedItems: CartItem[]; payments: SalePaymentLine[]; customerId: number | null }) => {
       if (vars.unsyncedItems.length > 0) {
         await salesApi.addItems(vars.saleId, {
           items: vars.unsyncedItems.map((i) => ({
@@ -842,6 +853,8 @@ export default function POSPage() {
           paymentMethod: snapPayMethod,
           amountTendered: snapPayMethod === 'cash' ? parseFloat(snapTendered) || snapTotal : undefined,
           change: snapPayMethod === 'cash' ? Math.max(0, (parseFloat(snapTendered) || 0) - snapTotal) : undefined,
+          splitPayments: snap?.split?.parts,
+          splitChange: snap?.split?.change,
           itemsFallback: (snap?.items ?? []).map((item) => ({
             name: item.name,
             qty: item.quantity,
@@ -1037,16 +1050,19 @@ export default function POSPage() {
 
     // Points pay their part first (the server prices them); the rest is paid as usual.
     const pointsLine = pointsUsd > 0 ? [{ method: 'loyalty_points', points: loyaltyRedeem.points, amount: pointsUsd, ...(loyaltyRedeem.card ? { card: loyaltyRedeem.card } : {}) }] : [];
-    let paymentsPayload: Array<{method: string; amount: number; points?: number}>;
+    let paymentsPayload: SalePaymentLine[];
+    let splitPaid: CartSnapshot['split'];
     if (isSplitPayment) {
-      if (splitPayments.length === 0 && payDue > 0) { toast.error('Add at least one payment'); return; }
-      // Amounts here are typed by the cashier in the active currency (same as
-      // "Cash Tendered" and the note buttons) — compare against totalDue, and
-      // convert back to the base currency (USD) before sending, same as every
-      // other payment amount the backend receives.
-      const splitTotal = splitPayments.reduce((s, p) => s + parseFloat(p.amount || '0'), 0);
-      if (Math.abs(splitTotal - payDue) > 0.01) { toast.error(`Split payments (${fmtActive(splitTotal)}) must equal ${pointsUsd > 0 ? 'what the points leave' : 'total'} (${fmtActive(payDue)})`); return; }
-      paymentsPayload = [...pointsLine, ...splitPayments.map(p => ({ method: p.method, amount: parseFloat(p.amount) / exchangeRate }))];
+      // Each part is typed in its own currency; the server gets it in USD with
+      // that currency, the change already taken off the cash it came out of.
+      const parts = splitPartsOf(splitPayments);
+      const s = summariseSplit(parts, dueUsd, shopCurrencies, splitChangeCode);
+      if (s.problem) { toast.error(s.problem); return; }
+      paymentsPayload = [...pointsLine, ...s.payments];
+      splitPaid = {
+        parts: parts.filter((p) => amountOf(p) > 0).map((p) => ({ method: p.method, code: p.code, symbol: symbolOf(shopCurrencies, p.code), amount: amountOf(p) })),
+        change: s.change > 0 && s.changeCode ? { code: s.changeCode, symbol: symbolOf(shopCurrencies, s.changeCode), amount: s.change } : undefined,
+      };
     } else {
       if (paymentMethod === 'cash' && payDue > 0 && (!cashTendered || parseFloat(cashTendered) < payDue)) {
         toast.error('Enter cash amount — must cover the total');
@@ -1073,6 +1089,7 @@ export default function POSPage() {
       discount: cart.discount,
       paymentMethod: isSplitPayment ? 'split' : paymentMethod,
       cashTendered,
+      split: splitPaid,
       orderType: cart.orderType,
       customerName: cart.customerName,
       tableNumber: cart.tableNumber !== 'Walk-in' ? cart.tableNumber : '',
@@ -1276,9 +1293,81 @@ export default function POSPage() {
     ? parseFloat(cashTendered) - payDue : 0;
   const fmtActive = (n: number) => `${activeCurrency?.symbol ?? '$'}${(Number.isFinite(n) ? n : 0).toFixed(2)}`;
 
-  // Keypad for Cash Tendered. Every change first pushes the previous value so "Undo" can step back.
+  // Split: the customer pays in parts, each its own way and in its own
+  // currency (the till's unless changed), against what's due in USD. Paid
+  // over the bill, the change comes out of the cash in one currency.
+  const tillCode = activeCurrency?.code ?? 'USD';
+  const shopCurrencies = splitCurrencies(allCurrencies, activeCurrency);
+  const dueUsd = Math.max(0, total - pointsUsd);
+  const splitPartsOf = (ps: CartSplitPayment[]): SplitPart[] =>
+    ps.map((p, i) => ({ id: i, method: p.method as SplitMethod, code: p.code ?? tillCode, amount: p.amount }));
+  const [splitChangeCode, setSplitChangeCode] = useState<string | null>(null);
+  // The part the keypad types into; its amounts before each key, for Undo; and
+  // whether its amount was filled in for the cashier ("Exact", or a new part's
+  // remainder) — the next digit then starts it afresh.
+  const [splitSel, setSplitSel] = useState(0);
+  const [splitEdit, setSplitEdit] = useState<{ history: string[]; fresh: boolean }>({ history: [], fresh: false });
+  const splitParts = splitPartsOf(isSplitPayment ? splitPayments : []);
+  const split = summariseSplit(splitParts, dueUsd, shopCurrencies, splitChangeCode);
+  const selIdx = Math.max(0, Math.min(splitSel, splitParts.length - 1));
+  const splitMoney = (code: string, n: number) => `${symbolOf(shopCurrencies, code)}${n.toFixed(2)}`;
+  const setPartAmount = (idx: number, amount: string) => setSplitPayments((ps) => ps.map((p, i) => (i === idx ? { ...p, amount } : p)));
+  const pickPart = (idx: number) => {
+    if (idx !== selIdx) setSplitEdit({ history: [], fresh: false });
+    setSplitSel(idx);
+  };
+  /** Another part, in a currency: it starts with what's still owed, in that currency. */
+  const addPart = (code: string) => {
+    const part: SplitPart = { id: splitParts.length, method: 'cash', code, amount: '' };
+    const owed = exactFor(part, [...splitParts, part], shopCurrencies, dueUsd);
+    setSplitPayments((ps) => [...ps, { method: 'cash', code, amount: owed > 0 ? owed.toFixed(2) : '' }]);
+    setSplitEdit({ history: [], fresh: owed > 0 });
+    setSplitSel(splitParts.length);
+  };
+  /** Split starts with one part to type into, in the till's currency. */
+  const startSplit = () => {
+    setIsSplitPayment(true);
+    setSplitPayments([{ method: 'cash', code: tillCode, amount: '' }]);
+    setSplitSel(0);
+    setSplitChangeCode(null);
+    setSplitEdit({ history: [], fresh: false });
+  };
+  const removePart = (idx: number) => {
+    // The last part isn't taken away, only emptied: there's always one to type into.
+    setSplitPayments((ps) => (ps.length > 1 ? ps.filter((_, i) => i !== idx) : [{ method: 'cash', code: tillCode, amount: '' }]));
+    if (idx <= selIdx) setSplitSel(Math.max(0, selIdx - 1));
+    setSplitEdit({ history: [], fresh: false });
+  };
+
+  /** The keypad on a split: it types into the picked part, "Exact" fills in what that part has left to pay. */
+  const tenderSplit = (key: string) => {
+    const part = splitParts[selIdx];
+    if (!part) return;
+    const cur = part.amount ?? '';
+    if (key === 'undo') {
+      const prev = splitEdit.history[splitEdit.history.length - 1];
+      if (prev !== undefined) setPartAmount(selIdx, prev);
+      setSplitEdit({ history: splitEdit.history.slice(0, -1), fresh: false });
+      return;
+    }
+    const history = [...splitEdit.history, cur].slice(-30);
+    const base = splitEdit.fresh ? '' : cur;
+    let fresh = false;
+    if (key === 'clear') setPartAmount(selIdx, '');
+    else if (key === 'back') setPartAmount(selIdx, base.slice(0, -1));
+    else if (key === 'exact') {
+      const owed = exactFor(part, splitParts, shopCurrencies, dueUsd);
+      setPartAmount(selIdx, owed > 0 ? owed.toFixed(2) : '');
+      fresh = owed > 0;
+    } else if (key === '.') { if (!base.includes('.')) setPartAmount(selIdx, (base || '0') + '.'); }
+    else if (!/\.\d{2}$/.test(base)) setPartAmount(selIdx, base + key);
+    setSplitEdit({ history, fresh });
+  };
+
+  // Keypad for Cash Tendered (or a split's part). Every change first pushes the previous value so "Undo" can step back.
   const tenderHistory = useRef<string[]>([]);
   const tender = (key: string) => {
+    if (isSplitPayment) { tenderSplit(key); return; }
     const cur = cashTendered ?? '';
     const push = () => { tenderHistory.current.push(cur); if (tenderHistory.current.length > 30) tenderHistory.current.shift(); };
     if (key === 'undo') {
@@ -1302,8 +1391,8 @@ export default function POSPage() {
   const [selectedLineId, setSelectedLineId] = useState<string | null>(null);
   const [showPay, setShowPay] = useState(false);
   const [showFunctions, setShowFunctions] = useState(false);
-  // The last cash sale's change, on the keypad's display until the next key.
-  const [lastChange, setLastChange] = useState<number | null>(null);
+  // The last cash sale's change (with its currency), on the keypad's display until the next key.
+  const [lastChange, setLastChange] = useState<string | null>(null);
 
   const lastLineId = cart.items[cart.items.length - 1]?.line_id ?? null;
   const prevLineCount = useRef(cart.items.length);
@@ -1344,8 +1433,7 @@ export default function POSPage() {
   const openPay = (split = false) => {
     if (cart.items.length === 0) { toast.error('Add items first'); return; }
     if (split) {
-      setIsSplitPayment(true);
-      setSplitPayments([]);
+      startSplit();
     } else if (entryValue != null) {
       setIsSplitPayment(false);
       setSplitPayments([]);
@@ -1360,8 +1448,10 @@ export default function POSPage() {
   /** Runs the sale as the payment stands; true when it went through (the till is on a new ticket). */
   const runSale = (): boolean => {
     if (!readyToSell) return false;
-    const { paymentMethod: method, cashTendered: tendered, isSplitPayment: split } = useCartStore.getState();
-    const changeDue = !split && method === 'cash' ? Math.max(0, (parseFloat(tendered) || 0) - payDue) : null;
+    const { paymentMethod: method, cashTendered: tendered, isSplitPayment: isSplit } = useCartStore.getState();
+    const changeDue = isSplit
+      ? (split.changeCode && split.change > 0 ? splitMoney(split.changeCode, split.change) : null)
+      : method === 'cash' ? fmtActive(Math.max(0, (parseFloat(tendered) || 0) - payDue)) : null;
     handleProcessSale();
     if (useCartStore.getState().items.length > 0) return false;
     setLastChange(changeDue);
@@ -1396,7 +1486,7 @@ export default function POSPage() {
   // The order panel's keypad (a slim amount row, then 4 rows of digits and an action key),
   // kept short so the order's lines get the room; min-height for Chrome before 79, which ignores clamp().
   const PAD_H = 'clamp(210px, 30vh, 300px)';
-  const canProcess = !(cart.items.length === 0 || saleMutation.isPending || closeTabMutation.isPending || needsRegisterSelection || (needsWaiter && !cart.waiterId) || (!isSplitPayment && paymentMethod === 'cash' && payDue > 0 && (!cashTendered || parseFloat(cashTendered) < payDue)));
+  const canProcess = !(cart.items.length === 0 || saleMutation.isPending || closeTabMutation.isPending || needsRegisterSelection || (needsWaiter && !cart.waiterId) || (isSplitPayment && !!split.problem) || (!isSplitPayment && paymentMethod === 'cash' && payDue > 0 && (!cashTendered || parseFloat(cashTendered) < payDue)));
 
   // The till's order controls, shown in the top bar (AppLayout's slot) beside its other buttons.
   const showAddToTab = cart.orderType === 'sit_in' && cart.items.some((i) => !i.synced_to_tab);
@@ -1682,7 +1772,7 @@ export default function POSPage() {
               ) : lastChange != null ? (
                 <>
                   <span className="text-[12px] font-bold uppercase tracking-wider text-emerald-600">Change</span>
-                  <span className="text-[24px] leading-none font-bold tabular-nums text-emerald-600">{fmtActive(lastChange)}</span>
+                  <span className="text-[24px] leading-none font-bold tabular-nums text-emerald-600">{lastChange}</span>
                 </>
               ) : (
                 <span className="ml-auto text-[13px] font-bold uppercase tracking-wider text-slate-400">Qty or cash</span>
@@ -1719,7 +1809,7 @@ export default function POSPage() {
           <span className="w-2.5 h-2.5 rounded-full" style={{ background: isServerUp ? '#10b981' : '#f59e0b' }} />
           {isServerUp ? 'Online' : 'Offline'}
         </span>
-        <span className="hidden sm:inline w-1/3 text-center text-slate-600"><span className="font-semibold text-slate-800">Core POS</span> &nbsp;v{APP_VERSION}</span>
+        <span className="hidden sm:inline w-1/3 text-center text-slate-600"><span className="font-semibold text-slate-800">{productFullName()}</span> &nbsp;v{APP_VERSION}</span>
         {/* Phones: icon-only actions, no version, so the bar fits a narrow screen */}
         <span className="sm:w-1/3 flex items-center justify-end gap-5 sm:gap-6 text-slate-600">
           {(hasPermission('manage_day_end') || hasRole('admin')) && (
@@ -1794,7 +1884,7 @@ export default function POSPage() {
             })}
             <button
               type="button"
-              onClick={() => { setIsSplitPayment(!isSplitPayment); setSplitPayments([]); }}
+              onClick={() => { if (isSplitPayment) { setIsSplitPayment(false); setSplitPayments([]); } else startSplit(); }}
               aria-pressed={isSplitPayment}
               className={`h-[clamp(44px,5.4vh,72px)] min-h-[44px] flex flex-col items-center justify-center gap-1 rounded-xl text-[15px] font-semibold transition-colors touch-manipulation ${isSplitPayment ? 'text-white shadow-md' : 'text-slate-700 hover:brightness-95'}`}
               style={{ background: isSplitPayment ? '#1f63e6' : '#eef3fb' }}
@@ -1805,28 +1895,123 @@ export default function POSPage() {
           </div>
 
           {isSplitPayment ? (
-            <div className="space-y-2 mb-3">
-              {splitPayments.map((sp, idx) => (
-                <div key={idx} className="flex items-center gap-2 bg-slate-50 rounded-xl px-3 py-2">
-                  <select value={sp.method} onChange={e => setSplitPayments(ps => ps.map((p,i) => i===idx ? {...p, method: e.target.value} : p))} className="text-sm border-0 bg-transparent focus:outline-none text-slate-700 font-medium">
-                    {PAYMENT_METHODS.map(m => <option key={m.value} value={m.value}>{m.label}</option>)}
-                  </select>
-                  <input type="number" value={sp.amount} onChange={e => setSplitPayments(ps => ps.map((p,i) => i===idx ? {...p, amount: e.target.value} : p))} className="flex-1 text-base text-right bg-transparent border-0 focus:outline-none font-semibold text-slate-800" placeholder="0.00" />
-                  <button type="button" onClick={() => setSplitPayments(ps => ps.filter((_,i) => i!==idx))} className="w-9 h-9 flex-shrink-0 flex items-center justify-center rounded-lg text-red-400 hover:text-white hover:bg-red-500 transition-colors touch-manipulation"><X size={14} /></button>
-                </div>
-              ))}
-              {(() => {
-                const paid = splitPayments.reduce((s,p) => s + parseFloat(p.amount||'0'), 0);
-                const remaining = payDue - paid;
+            // Each part paid its own way and in its own currency; the keypad types into the picked one.
+            <div role="group" aria-label="Split payment" className="space-y-2 mb-3">
+              {splitParts.map((part, idx) => {
+                const picked = idx === selIdx;
                 return (
-                  <>
-                    {remaining !== 0 && <div className={`text-xs text-right font-semibold ${remaining > 0 ? 'text-amber-600' : 'text-emerald-600'}`}>{remaining > 0 ? `Remaining: ${fmtActive(remaining)}` : `Over by: ${fmtActive(-remaining)}`}</div>}
-                    <button type="button" onClick={() => setSplitPayments(ps => [...ps, {method: PAYMENT_METHODS[0]?.value ?? 'cash', amount: remaining > 0 ? remaining.toFixed(2) : ''}])} className="w-full min-h-11 border-2 border-dashed border-slate-200 rounded-xl text-xs text-slate-400 hover:border-blue-300 hover:text-blue-500 transition-colors flex items-center justify-center gap-2 touch-manipulation">
-                      <Plus size={14} /> Add payment method
+                  <div
+                    key={idx}
+                    onClick={() => pickPart(idx)}
+                    className={`flex items-center gap-1.5 rounded-xl pl-2 pr-1 py-1 border-2 cursor-pointer transition-colors ${picked ? 'border-blue-400 bg-blue-50' : 'border-transparent bg-slate-50 hover:border-blue-200'}`}
+                  >
+                    <span className="w-4 flex-shrink-0 text-[11px] font-bold text-slate-400">{idx + 1}</span>
+                    {shopCurrencies.length > 1 && (
+                      <select
+                        value={part.code}
+                        onChange={(e) => { const code = e.target.value; setSplitPayments((ps) => ps.map((p, i) => (i === idx ? { ...p, code } : p))); pickPart(idx); }}
+                        onClick={(e) => e.stopPropagation()}
+                        aria-label={`Part ${idx + 1} currency`}
+                        className="h-10 px-1 rounded-lg bg-white text-sm font-bold text-slate-700 focus:outline-none"
+                      >
+                        {shopCurrencies.map((c) => <option key={c.code} value={c.code}>{c.code}</option>)}
+                      </select>
+                    )}
+                    <select
+                      value={part.method}
+                      onChange={(e) => { const method = e.target.value; setSplitPayments((ps) => ps.map((p, i) => (i === idx ? { ...p, method } : p))); pickPart(idx); }}
+                      onClick={(e) => e.stopPropagation()}
+                      aria-label={`Part ${idx + 1} paid by`}
+                      className="h-10 px-1 rounded-lg bg-white text-sm font-semibold text-slate-700 focus:outline-none"
+                    >
+                      {PAYMENT_METHODS.map((m) => <option key={m.value} value={m.value}>{m.label}</option>)}
+                    </select>
+                    <span className="ml-auto pl-1 text-base font-semibold text-slate-400">{symbolOf(shopCurrencies, part.code).trim()}</span>
+                    <input
+                      type="text"
+                      inputMode="decimal"
+                      value={part.amount}
+                      placeholder="0.00"
+                      aria-label={`Part ${idx + 1} amount`}
+                      onFocus={() => pickPart(idx)}
+                      onChange={(e) => {
+                        let v = e.target.value.replace(/[^0-9.]/g, '');
+                        const bits = v.split('.');
+                        if (bits.length > 2) v = bits[0] + '.' + bits.slice(1).join('');
+                        if (/\.\d{3,}$/.test(v)) v = v.slice(0, v.indexOf('.') + 3);
+                        if (splitEdit.fresh) setSplitEdit({ ...splitEdit, fresh: false });
+                        setPartAmount(idx, v);
+                      }}
+                      onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); if (canProcess) runSale(); else if (cart.items.length > 0 && !needsRegisterSelection) handleProcessSale(); } }}
+                      className="min-w-0 w-28 text-right bg-transparent text-[20px] font-semibold tabular-nums text-slate-800 placeholder:text-slate-300 focus:outline-none"
+                    />
+                    <button
+                      type="button"
+                      onClick={(e) => { e.stopPropagation(); removePart(idx); }}
+                      aria-label={`Remove part ${idx + 1}`}
+                      className="w-9 h-9 flex-shrink-0 flex items-center justify-center rounded-lg text-red-400 hover:text-white hover:bg-red-500 transition-colors touch-manipulation"
+                    >
+                      <X size={14} />
                     </button>
-                  </>
+                  </div>
                 );
-              })()}
+              })}
+
+              {/* Another part, in any currency the shop takes — it starts with what's still owed. */}
+              <div className="flex gap-1.5">
+                {shopCurrencies.map((c) => (
+                  <button
+                    key={c.code}
+                    type="button"
+                    onClick={() => addPart(c.code)}
+                    aria-label={`Add a part paid in ${c.code}`}
+                    className="flex-1 min-h-11 border-2 border-dashed border-slate-200 rounded-xl text-xs font-semibold text-slate-500 hover:text-blue-600 transition-colors flex items-center justify-center gap-1.5 touch-manipulation"
+                  >
+                    <Plus size={14} /> {shopCurrencies.length > 1 ? c.code : 'Add payment method'}
+                  </button>
+                ))}
+              </div>
+
+              {/* Where the payment stands: still to pay, or the change and the currency it's given in. */}
+              {split.leftUsd > 0 && dueUsd > 0 ? (
+                <div className="flex items-center justify-between gap-3 rounded-xl px-3 py-2 bg-amber-50">
+                  <span className="text-[12px] font-bold uppercase tracking-wide text-amber-700">Still to pay</span>
+                  <span className="text-right font-bold tabular-nums text-amber-700">
+                    {[...new Set([splitParts[selIdx]?.code ?? tillCode, tillCode])].map((code, i) => (
+                      <span key={code} className={i === 0 ? 'text-[22px]' : 'block text-[13px] opacity-80'}>{splitMoney(code, split.leftUsd * rateOf(shopCurrencies, code))}</span>
+                    ))}
+                  </span>
+                </div>
+              ) : split.change > 0 && split.changeCode ? (() => {
+                const cashCodes = [...new Set(splitParts.filter((p) => p.method === 'cash' && amountOf(p) > 0).map((p) => p.code))];
+                return (
+                  <div className="rounded-xl px-3 py-2 bg-emerald-50">
+                    <div className="flex items-center justify-between gap-3">
+                      <span className="text-[12px] font-bold uppercase tracking-wide text-emerald-700">Change due</span>
+                      <span className="text-[22px] font-bold tabular-nums text-emerald-700">{splitMoney(split.changeCode, split.change)}</span>
+                    </div>
+                    {cashCodes.length > 1 && (
+                      <div role="group" aria-label="Give change in" className="flex items-center gap-1.5 mt-1.5">
+                        <span className="text-[11px] font-semibold text-emerald-700" aria-hidden>Give change in</span>
+                        {cashCodes.map((code) => (
+                          <button
+                            key={code}
+                            type="button"
+                            onClick={() => setSplitChangeCode(code)}
+                            aria-pressed={code === split.changeCode}
+                            className={`h-8 px-3 rounded-lg text-xs font-bold touch-manipulation ${code === split.changeCode ? 'bg-emerald-600 text-white' : 'bg-white text-emerald-700 hover:bg-emerald-100'}`}
+                          >
+                            {code}
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                );
+              })() : null}
+              {split.problem && split.covered && (
+                <p className="rounded-xl px-3 py-2 bg-red-50 text-sm font-semibold text-red-700">{split.problem}</p>
+              )}
             </div>
           ) : paymentMethod === 'cash' ? (
             <div className="mb-2">

@@ -162,6 +162,9 @@ class SaleController extends BaseApiController
             'payments.*.points'  => 'nullable|integer|min:1',
             // … and, when redeeming needs it, the member's card as the till scanned it.
             'payments.*.card'    => 'nullable|string|max:60',
+            // A sale split across currencies: the currency each part was paid in (else the sale's).
+            'payments.*.currency_code' => 'nullable|string|max:10',
+            'payments.*.exchange_rate' => 'nullable|numeric|gt:0',
             'discount_type'  => 'nullable|in:fixed,percent',
             'discount_value' => 'nullable|numeric|min:0',
             'coupon_code'    => 'nullable|string',
@@ -537,6 +540,8 @@ class SaleController extends BaseApiController
             'payments.*.reference' => 'nullable|string',
             'payments.*.points'    => 'nullable|integer|min:1',
             'payments.*.card'      => 'nullable|string|max:60',
+            'payments.*.currency_code' => 'nullable|string|max:10',
+            'payments.*.exchange_rate' => 'nullable|numeric|gt:0',
             // The customer picked at payment, for a tab opened without one.
             'customer_id'          => 'nullable|exists:customers,id',
             'currency_code'        => 'nullable|string|max:10',
@@ -710,27 +715,42 @@ class SaleController extends BaseApiController
      */
     private function tillCurrency(Request $request): ?array
     {
-        $code = strtoupper(trim((string) $request->input('currency_code', '')));
+        return self::currencyAt($request->input('currency_code'), $request->input('exchange_rate'));
+    }
+
+    /**
+     * A currency this shop has, by code, at the rate the till gave (units per
+     * 1 USD; the shop's own rate if it gave none) — null for none or unknown.
+     *
+     * @return array{code: string, rate: float}|null
+     */
+    private static function currencyAt(mixed $code, mixed $rate): ?array
+    {
+        $code = strtoupper(trim((string) $code));
         $currency = $code !== '' ? Currency::where('code', $code)->first() : null;
         if (! $currency) {
             return null;
         }
-        $rate = $code === Currency::BASE ? 1.0 : (float) $request->input('exchange_rate');
+        $rate = $code === Currency::BASE ? 1.0 : (float) $rate;
 
         return ['code' => $code, 'rate' => $rate > 0 ? $rate : (float) $currency->exchange_rate];
     }
 
-    /** Each payment, with the currency the till took it in (loyalty points have none). */
+    /**
+     * Each payment, with the currency the till took it in: its own when the
+     * sale was split across currencies, else the sale's. Loyalty points have none.
+     */
     private function recordPayments(Sale $sale, array $payments, ?array $currency = null): void
     {
         foreach ($payments as $payment) {
-            $inCurrency = $currency && $payment['method'] !== 'loyalty_points';
+            $paidIn = $payment['method'] === 'loyalty_points' ? null
+                : (self::currencyAt($payment['currency_code'] ?? null, $payment['exchange_rate'] ?? null) ?? $currency);
             SalePayment::create([
                 'sale_id'   => $sale->id,
                 'method'    => $payment['method'],
                 'amount'    => $payment['amount'],
-                'currency_code' => $inCurrency ? $currency['code'] : null,
-                'exchange_rate' => $inCurrency ? $currency['rate'] : null,
+                'currency_code' => $paidIn['code'] ?? null,
+                'exchange_rate' => $paidIn['rate'] ?? null,
                 'reference' => $payment['reference'] ?? null,
             ]);
         }

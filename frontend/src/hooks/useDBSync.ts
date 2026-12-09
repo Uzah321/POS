@@ -20,6 +20,7 @@ import { db } from '../lib/db';
 import { syncPendingMutations } from '../lib/offlineMutation';
 import { fetchAllProducts } from '../lib/productSearch';
 import { useAuthStore } from '../stores/authStore';
+import { hasPart } from '../lib/edition';
 
 const SYNC_INTERVAL_MS = 20000;
 
@@ -42,7 +43,8 @@ export function useDBSync() {
       settle(fetchAllProducts({ is_active: 1 })),
       settle(customersApi.list({ per_page: 500 }).then(r => r.data?.data?.data ?? [])),
       may('manage_users') ? settle(usersApi.list({ per_page: 500 }).then(r => r.data?.data?.data ?? r.data?.data ?? [])) : skip,
-      settle(suppliersApi.list({ per_page: 500 }).then(r => r.data?.data?.data ?? r.data?.data ?? [])),
+      // Suppliers come with Purchases, one of Core's parts (lib/edition.ts).
+      hasPart('purchases') ? settle(suppliersApi.list({ per_page: 500 }).then(r => r.data?.data?.data ?? r.data?.data ?? [])) : skip,
       may('manage_settings') ? settle(branchesApi.list().then(r => r.data?.data?.data ?? r.data?.data ?? [])) : skip,
     ]);
     if (!products && !customers && !usersResp && !suppliers && !branches) return; // server not ready yet

@@ -18,7 +18,10 @@ import { offlineMutate } from '../lib/offlineMutation';
 import { SaleRefKeeper } from '../lib/saleRef';
 import LoyaltyCheckoutPanel, { type LoyaltyRedeem } from '../components/pos/LoyaltyCheckoutPanel';
 import { cleanCard, looksLikeCard, loyaltyEnabled, paidWithPoints } from '../lib/loyalty';
+import { productName } from '../lib/edition';
 import LoyaltyCardDialog from '../components/pos/LoyaltyCardDialog';
+import SplitTenderPanel, { newSplitPart } from '../components/pos/SplitTenderPanel';
+import { amountOf, splitCurrencies, summariseSplit, symbolOf, type SplitPart } from '../lib/splitTender';
 import { effectiveTaxRate } from '../lib/taxSettings';
 import { useServerHealth, isLocalServer } from '../hooks/useServerHealth';
 import { usePrinterReconnect } from '../hooks/usePrinterReconnect';
@@ -32,7 +35,7 @@ import { resolveEmbeddedBarcode, embeddedCartLine, productsNamedByPlu } from '..
 import { fetchAllProducts, productMatchesSearch, PICKER_LIMIT } from '../lib/productSearch';
 import { useSelectedRegister } from '../hooks/useSelectedRegister';
 import SelectTillModal from '../components/SelectTillModal';
-import { Loader2, Trash2, RefreshCw, Keyboard, TableProperties, LayoutGrid, Ban, X, PlayCircle, Search, Scale as ScaleIcon, Banknote, CreditCard, Smartphone, ShoppingBag, ShoppingCart as CartIcon, Star, Barcode } from 'lucide-react';
+import { Loader2, Trash2, RefreshCw, Keyboard, TableProperties, LayoutGrid, Ban, X, PlayCircle, Search, Scale as ScaleIcon, Banknote, CreditCard, Smartphone, ShoppingBag, ShoppingCart as CartIcon, Star, Barcode, ArrowLeftRight } from 'lucide-react';
 import toast from 'react-hot-toast';
 import BrandLogo from '../components/BrandLogo';
 
@@ -42,7 +45,8 @@ const PAY_METHODS = [
   { value: 'mobile_money', label: 'MOBILE', key: 'F3', icon: Smartphone,  activeClass: 'bg-purple-600  border-purple-600  text-white shadow-md shadow-purple-200' },
 ] as const;
 
-type PayMethod = typeof PAY_METHODS[number]['value'];
+// 'split': paid in parts, each by any method and in any currency (SplitTenderPanel).
+type PayMethod = typeof PAY_METHODS[number]['value'] | 'split';
 
 const NO_POINTS: LoyaltyRedeem = { points: 0, value: 0 };
 
@@ -53,6 +57,10 @@ export default function CashierPage() {
   const [codeInput, setCodeInput]             = useState('');
   const [payMethod, setPayMethod]             = useState<PayMethod>('cash');
   const [cashTendered, setCashTendered]       = useState('');
+  // Split: the parts the customer pays in, the one the pad types into, and the currency they want change in.
+  const [splitParts, setSplitParts]           = useState<SplitPart[]>([]);
+  const [splitSelected, setSplitSelected]     = useState<number | null>(null);
+  const [splitChangeCode, setSplitChangeCode] = useState<string | null>(null);
   // The customer's loyalty points paying part of this sale.
   const [loyaltyRedeem, setLoyaltyRedeem]     = useState<LoyaltyRedeem>(NO_POINTS);
   // A loyalty card scanned on the till: its member and points (LoyaltyCardDialog).
@@ -87,9 +95,20 @@ export default function CashierPage() {
   const qc           = useQueryClient();
   const cart         = useCartStore();
   const { user }     = useAuthStore();
-  const { format: formatCurrency, activeCurrency } = useCurrencyStore();
+  const { format: formatCurrency, activeCurrency, currencies: allCurrencies } = useCurrencyStore();
   const hw           = useHardwareStore();
   const currency     = activeCurrency?.symbol ?? '$';
+  // Only state setters: the F-key listener (set up once) calls it too.
+  const clearSplit = () => { setSplitParts([]); setSplitSelected(null); setSplitChangeCode(null); };
+  // An emptied order (Clear all, or the last line removed) starts the next one with no parts left over.
+  useEffect(() => { if (cart.items.length === 0) { setSplitParts([]); setSplitSelected(null); setSplitChangeCode(null); } }, [cart.items.length]);
+  // Split always has a part to type into: the first one, in the till's currency.
+  useEffect(() => {
+    if (payMethod !== 'split' || splitParts.length > 0) return;
+    const first = newSplitPart(activeCurrency?.code ?? 'USD');
+    setSplitParts([first]);
+    setSplitSelected(first.id);
+  }, [payMethod, splitParts.length, activeCurrency?.code]);
   const branchId     = user?.branch?.id ?? 1;
   // Which till this is — its sales are fiscalised (ZIMRA / GoFiscal) by that till's device.
   const { registerId, registers: fiscalRegisters, needsSelection: needsRegisterSelection, selectRegister } = useSelectedRegister(branchId);
@@ -151,7 +170,7 @@ export default function CashierPage() {
     refetchInterval: 60 * 1000,
   });
 
-  const storeName    = storeSettings?.company_name || 'Core';
+  const storeName    = storeSettings?.company_name || productName();
   const storeAddress = user?.branch?.address || storeSettings?.company_address;
   const storePhone   = user?.branch?.phone   || storeSettings?.company_phone;
   const isRestaurant = (user?.business_type ?? storeSettings?.business_type) === 'restaurant';
@@ -436,6 +455,10 @@ export default function CashierPage() {
       if (result.offline) toast.success('Sale finalized — saved locally, will sync automatically', { duration: 4000 });
       else toast.success(sale?.order_number != null ? `Sale finalized — Order #${sale.order_number}` : 'Sale finalized', { duration: 4000 });
 
+      // A split sale prints each part as it was paid, in its own currency, and the change in the currency it was given in.
+      const splitPaid = payMethod === 'split';
+      const splitChange = splitPaid && split.change > 0 && split.changeCode ? { code: split.changeCode, symbol: symbolOf(shopCurrencies, split.changeCode), amount: split.change } : undefined;
+
       void printReceipt(
         buildReceiptDataFromSale(sale ?? null, {
           settings: storeSettings,
@@ -444,6 +467,10 @@ export default function CashierPage() {
           paymentMethod: payMethod,
           amountTendered: payMethod === 'cash' ? parseFloat(cashTendered) || payDue : undefined,
           change: payMethod === 'cash' ? Math.max(0, (parseFloat(cashTendered) || 0) - payDue) : undefined,
+          splitPayments: splitPaid
+            ? splitParts.filter((p) => amountOf(p) > 0).map((p) => ({ method: p.method, code: p.code, symbol: symbolOf(shopCurrencies, p.code), amount: amountOf(p) }))
+            : undefined,
+          splitChange,
           itemsFallback: cart.items.map(i => ({ name: i.name, qty: i.quantity, price: shownPrice(i), total: i.price * i.quantity })),
           logo: companyLogo(storeSettings),
           vatNumber: storeSettings?.company_vat_number,
@@ -465,13 +492,15 @@ export default function CashierPage() {
       broadcastCart({
         type: 'thankyou', storeName, currency,
         total: cart.total(),
-        change: payMethod === 'cash' ? Math.max(0, (parseFloat(cashTendered) || 0) - payDue) : undefined,
+        change: payMethod === 'cash' ? Math.max(0, (parseFloat(cashTendered) || 0) - payDue)
+          : splitChange && splitChange.code === activeCurrency?.code ? splitChange.amount : undefined,
       });
       setTimeout(() => broadcastCart({ type: 'idle', storeName, currency }), 4000);
 
       cart.clearCart();
       setCashTendered('');
       setLoyaltyRedeem(NO_POINTS);
+      if (splitPaid) { setPayMethod('cash'); clearSplit(); }
       qc.invalidateQueries({ queryKey: ['dashboard'] });
       qc.invalidateQueries({ queryKey: ['pos-products'] });
       qc.invalidateQueries({ queryKey: ['products'] });
@@ -562,7 +591,9 @@ export default function CashierPage() {
     // Points pay their part first (the server prices them); the chosen method pays the rest.
     payments: [
       ...(pointsUsd > 0 ? [{ method: 'loyalty_points', points: loyaltyRedeem.points, amount: pointsUsd, ...(loyaltyRedeem.card ? { card: loyaltyRedeem.card } : {}) }] : []),
-      ...(pointsUsd <= 0 || cart.total() - pointsUsd > 0.0000005 ? [{ method: payMethod, amount: Math.max(0, cart.total() - pointsUsd) }] : []),
+      // Split: each part in USD, with the currency it was paid in, the change already taken off.
+      ...(payMethod === 'split' ? split.payments
+        : pointsUsd <= 0 || cart.total() - pointsUsd > 0.0000005 ? [{ method: payMethod, amount: Math.max(0, cart.total() - pointsUsd) }] : []),
     ],
     // The currency the till took the payment in, so cash is counted per currency at cash-up.
     currency_code: activeCurrency?.code ?? 'USD',
@@ -576,6 +607,10 @@ export default function CashierPage() {
     if (payMethod === 'cash' && payDue > 0 && (!cashTendered || parseFloat(cashTendered) < payDue)) {
       toast.error('Enter cash amount — must cover the total');
       tenderedRef.current?.focus();
+      return;
+    }
+    if (payMethod === 'split' && split.problem) {
+      toast.error(split.problem);
       return;
     }
 
@@ -623,7 +658,7 @@ export default function CashierPage() {
 
       if (e.key === 'F9') { e.preventDefault(); if (!saleMutation.isPending) handleProcessSale(); }
       if (e.key === 'F8') { e.preventDefault(); if (!holdMutation.isPending) handleHoldOrder(); }
-      if (e.key === 'F5') { e.preventDefault(); cart.clearCart(); setCashTendered(''); setLoyaltyRedeem(NO_POINTS); setTimeout(() => codeRef.current?.focus(), 40); }
+      if (e.key === 'F5') { e.preventDefault(); cart.clearCart(); setCashTendered(''); setLoyaltyRedeem(NO_POINTS); clearSplit(); setTimeout(() => codeRef.current?.focus(), 40); }
       if (e.key === 'F1') { e.preventDefault(); setPayMethod('cash'); }
       if (e.key === 'F2') { e.preventDefault(); setPayMethod('card'); }
       if (e.key === 'F3') { e.preventDefault(); setPayMethod('mobile_money'); }
@@ -673,8 +708,12 @@ export default function CashierPage() {
   const payDue     = pointsUsd > 0 ? Math.max(0, Math.round((total - pointsUsd) * exchangeRate * 100) / 100) : totalDue;
   const tendered   = parseFloat(cashTendered) || 0;
   const change     = payMethod === 'cash' && tendered > payDue ? tendered - payDue : 0;
+  // Split: the parts, each in its own currency, against what's due in USD.
+  const shopCurrencies = splitCurrencies(allCurrencies, activeCurrency);
+  const dueUsd     = Math.max(0, total - pointsUsd);
+  const split      = summariseSplit(payMethod === 'split' ? splitParts : [], dueUsd, shopCurrencies, splitChangeCode);
   const canProcess = cart.items.length > 0 && !saleMutation.isPending &&
-    (payMethod !== 'cash' || payDue <= 0 || tendered >= payDue);
+    (payMethod === 'split' ? !split.problem : payMethod !== 'cash' || payDue <= 0 || tendered >= payDue);
   const fmtActive  = (n: number) => `${activeCurrency?.symbol ?? '$'}${(Number.isFinite(n) ? n : 0).toFixed(2)}`;
 
   const fmtTime = (d: Date) => formatShopTime(d);
@@ -1036,7 +1075,7 @@ export default function CashierPage() {
           {/* Payment method card */}
           <div className="bg-white rounded-2xl border border-gray-100 shadow-sm p-4 flex-shrink-0">
             <p className="text-xs font-bold text-gray-400 uppercase tracking-wider mb-2">Payment Method</p>
-            <div className="grid grid-cols-3 gap-2">
+            <div className="grid grid-cols-4 gap-2">
               {PAY_METHODS.map(({ value, label, key, icon: Icon, activeClass }) => (
                 <button key={value} type="button"
                   onClick={() => setPayMethod(value)}
@@ -1051,7 +1090,38 @@ export default function CashierPage() {
                   <span className="text-[10px] font-semibold opacity-50">{key}</span>
                 </button>
               ))}
+              {/* Paid in parts: some cash, some card, or some in each currency. */}
+              <button type="button"
+                onClick={() => setPayMethod('split')}
+                aria-pressed={payMethod === 'split'}
+                className={`flex flex-col items-center gap-0.5 py-2 rounded-xl border-2 font-bold text-sm transition-all touch-manipulation
+                  ${payMethod === 'split'
+                    ? 'bg-amber-600 border-amber-600 text-white shadow-md shadow-amber-200'
+                    : 'border-gray-200 text-gray-500 bg-white hover:border-blue-200 hover:bg-blue-50'
+                  }`}
+              >
+                <ArrowLeftRight size={16} />
+                SPLIT
+                <span className="text-[10px] font-semibold opacity-50">{shopCurrencies.length > 1 ? 'currencies' : '2 or more'}</span>
+              </button>
             </div>
+
+            {payMethod === 'split' && (
+              <SplitTenderPanel
+                parts={splitParts}
+                onParts={setSplitParts}
+                selectedId={splitSelected}
+                onSelect={setSplitSelected}
+                onChangeCode={setSplitChangeCode}
+                summary={split}
+                dueUsd={dueUsd}
+                currencies={shopCurrencies}
+                tillCode={activeCurrency?.code ?? 'USD'}
+                onProcess={handleProcessSale}
+                canProcess={canProcess}
+                disabled={cart.items.length === 0 || saleMutation.isPending}
+              />
+            )}
 
             {payMethod === 'cash' && (
               <div className="mt-3">
@@ -1081,7 +1151,7 @@ export default function CashierPage() {
                 button -- showing a second "Process Order" button here just
                 duplicates it and pushes the column past the viewport, forcing
                 a scroll. Only show it for card/mobile, which have no pad. */}
-            {payMethod !== 'cash' && (
+            {payMethod !== 'cash' && payMethod !== 'split' && (
               <button type="button"
                 onClick={handleProcessSale}
                 disabled={!canProcess}
@@ -1098,7 +1168,7 @@ export default function CashierPage() {
 
             <div className="grid grid-cols-2 gap-3">
               <button type="button"
-                onClick={() => { cart.clearCart(); setCashTendered(''); setLoyaltyRedeem(NO_POINTS); setTimeout(() => codeRef.current?.focus(), 40); }}
+                onClick={() => { cart.clearCart(); setCashTendered(''); setLoyaltyRedeem(NO_POINTS); clearSplit(); setTimeout(() => codeRef.current?.focus(), 40); }}
                 disabled={cart.items.length === 0}
                 className="py-4 rounded-xl border-2 border-red-200 text-red-500 hover:bg-red-50 font-semibold text-sm uppercase disabled:opacity-30 transition-colors touch-manipulation">
                 F5 Clear

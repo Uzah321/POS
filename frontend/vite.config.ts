@@ -21,7 +21,8 @@ export default defineConfig({
       // Register the service worker manually so localhost installs can opt out.
       injectRegister: false,
       // logo.png is the Core logo inside the app (BrandLogo): precached so it shows offline too.
-      includeAssets: ['favicon.ico', 'apple-touch-icon.png', 'logo.png'],
+      // nexa-logo.png / nexa-icon-192.png: the same for a site running Nexa (lib/edition.ts).
+      includeAssets: ['favicon.ico', 'apple-touch-icon.png', 'logo.png', 'nexa-logo.png', 'nexa-icon-192.png'],
       manifest: {
         name: 'Core',
         short_name: 'Core',

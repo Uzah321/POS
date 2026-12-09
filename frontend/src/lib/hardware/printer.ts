@@ -19,11 +19,13 @@
 import { companyLogo, drawOnWhite, loadImage } from '../companyLogo';
 import { actualNow, formatShopDate, formatShopTime, parseServerTime } from '../clock';
 import { qrSvg, receiptRate, type ReceiptRate } from '../feedback';
+import { productFullName, productName } from '../edition';
 import { bridgePrint, bridgePrinters } from './printBridge';
 import { qzPrintRaw, qzPrinters } from './qzTray';
 import { printViaRawbt } from './rawbt';
 import { offerTapToPrint } from './tapToPrint';
 import { useHardwareStore, type ChosenPrinter } from '../../stores/hardwareStore';
+import { BASE_CURRENCY, useCurrencyStore } from '../../stores/currencyStore';
 import { goFiscalApi } from '../../api';
 
 interface ElectronPrinterBridge {
@@ -353,6 +355,10 @@ export interface ReceiptData {
   paymentMethod: string;
   amountTendered?: number;
   change?: number;
+  /** A sale paid in parts (Split): each part as paid, in its own currency — printed instead of one method and tendered amount. */
+  splitPayments?: ReceiptSplitPart[];
+  /** … and the change, in the currency it was given in. */
+  splitChange?: ReceiptSplitChange;
   currency: string;
   footer?: string;
   /** Company logo data URL (Settings → Business Profile), printed at the top. */
@@ -403,6 +409,10 @@ export interface ReceiptData {
   rate?: ReceiptRate;
 }
 
+/** One part of a split payment, in the currency it was paid in. */
+export interface ReceiptSplitPart { method: string; code: string; symbol: string; amount: number }
+export interface ReceiptSplitChange { code: string; symbol: string; amount: number }
+
 export type ReceiptPrintMode = 'browser' | 'webusb' | 'webbluetooth' | 'system' | 'rawbt' | 'none';
 /** How a print actually goes out (resolveReceiptPrintMode): every mode but 'none'. */
 export type ResolvedPrintMode = Exclude<ReceiptPrintMode, 'none'>;
@@ -418,6 +428,8 @@ export interface BuildReceiptOptions {
   paymentMethod?: string;
   amountTendered?: number;
   change?: number;
+  splitPayments?: ReceiptSplitPart[];
+  splitChange?: ReceiptSplitChange;
   footer?: string;
   logo?: string;
   date?: string;
@@ -538,7 +550,7 @@ export function buildReceiptDataFromSale(sale: any, options: BuildReceiptOptions
   return {
     // The business details saved in Settings come first; a branch's own
     // address / phone only fill in where Settings has none.
-    storeName: company.storeName ?? options.storeName ?? 'Core',
+    storeName: company.storeName ?? options.storeName ?? productName(),
     storeAddress: company.storeAddress ?? sale?.branch?.address ?? options.storeAddress,
     storePhone: company.storePhone ?? sale?.branch?.phone ?? options.storePhone,
     storeEmail: company.storeEmail,
@@ -553,6 +565,8 @@ export function buildReceiptDataFromSale(sale: any, options: BuildReceiptOptions
     paymentMethod: sale?.payments?.[0]?.method ?? options.paymentMethod ?? 'cash',
     amountTendered: options.amountTendered,
     change: options.change ?? money(sale?.change_due),
+    splitPayments: options.splitPayments?.length ? options.splitPayments : splitFromSale(sale),
+    splitChange: options.splitPayments?.length ? options.splitChange : undefined,
     currency: options.currency ?? '$',
     footer: options.footer ?? company.footer,
     show: company.show,
@@ -585,10 +599,43 @@ export function buildReceiptDataFromSale(sale: any, options: BuildReceiptOptions
   };
 }
 
+/**
+ * A saved sale paid in parts (a reprint): each part as the sale kept it, in
+ * the currency it was paid in. The change isn't on record, so it isn't shown.
+ * Loyalty points print in their own block.
+ */
+function splitFromSale(sale: any): ReceiptSplitPart[] | undefined {
+  const paid = (Array.isArray(sale?.payments) ? sale.payments : []).filter((p: any) => p?.method && p.method !== 'loyalty_points');
+  if (paid.length < 2) return undefined;
+  const currencies = useCurrencyStore.getState().currencies;
+  return paid.map((p: any) => {
+    const code = String(p.currency_code || BASE_CURRENCY);
+    const rate = money(p.exchange_rate) || 1;
+    return { method: String(p.method), code, symbol: currencies.find((c) => c.code === code)?.symbol ?? `${code} `, amount: Math.round(money(p.amount) * rate * 100) / 100 };
+  });
+}
+
 /** The receipt's loyalty block: for a member, or a sale that earned or used points. */
 function receiptLoyalty(l: any): ReceiptData['loyalty'] {
   if (!l || !(l.member || l.earned || l.redeemed)) return undefined;
   return { name: String(l.programme_name || 'Loyalty points'), earned: Number(l.earned) || 0, redeemed: Number(l.redeemed) || 0, balance: Number(l.balance) || 0 };
+}
+
+/**
+ * A split sale's parts and change as [label, amount] rows — "CASH USD  $10.00",
+ * "CHANGE ZWG  ZiG46.60" — each amount in its own currency, with the symbol
+ * `symbol` gives for it (a roll printer can't print every symbol).
+ */
+function splitRows(d: ReceiptData, symbol: (code: string, sym: string) => string): { parts: Array<[string, string]>; change: [string, string] | null } {
+  return {
+    parts: (d.splitPayments ?? []).map((p) => [`${p.method.replace(/_/g, ' ').toUpperCase()} ${p.code}`, priced(symbol(p.code, p.symbol), p.amount)]),
+    change: d.splitChange ? [`CHANGE ${d.splitChange.code}`, priced(symbol(d.splitChange.code, d.splitChange.symbol), d.splitChange.amount)] : null,
+  };
+}
+
+/** splitRows as HTML rows. */
+function splitRowsHtml(rows: Array<[string, string]>): string {
+  return rows.map(([l, r]) => `<div class="row"><span>${escapeHtml(l)}</span><span class="v">${escapeHtml(r)}</span></div>`).join('');
 }
 
 /** The loyalty block as HTML rows, for the receipt layouts. */
@@ -782,7 +829,11 @@ function buildEscPosReceipt(d: ReceiptData, logo: Uint8Array | null = null, W = 
     );
   }
   parts.push(ESC_BOLD_ON, line(pad('TOTAL', cur(gross))), ESC_BOLD_OFF);
-  if (v.tendered) {
+  // A split sale: its parts print under Payment Summary, its change here, each in its own currency.
+  const split = d.splitPayments ? splitRows(d, (code, s) => (/^[\x20-\x7e]*$/.test(s) ? s : `${code} `)) : null;
+  if (split) {
+    if (v.tendered && split.change) parts.push(line(pad(...split.change)));
+  } else if (v.tendered) {
     if (d.amountTendered !== undefined) parts.push(line(pad('TENDERED', cur(d.amountTendered))));
     if (d.change !== undefined && d.change >= 0) parts.push(line(pad('CHANGE', cur(d.change))));
   }
@@ -796,9 +847,13 @@ function buildEscPosReceipt(d: ReceiptData, logo: Uint8Array | null = null, W = 
 
   if (v.payment) {
     parts.push(ESC_BOLD_ON, line('Payment Summary'), ESC_BOLD_OFF, divider('-', W));
-    parts.push(line(`${d.paymentMethod.replace('_', ' ').toUpperCase()} ${currCode}`));
-    if (d.amountTendered !== undefined) {
-      parts.push(line(`${cur(d.amountTendered)} @ Rate ${sym}${rate}`));
+    if (split) {
+      for (const row of split.parts) parts.push(line(pad(...row)));
+    } else {
+      parts.push(line(`${d.paymentMethod.replace('_', ' ').toUpperCase()} ${currCode}`));
+      if (d.amountTendered !== undefined) {
+        parts.push(line(`${cur(d.amountTendered)} @ Rate ${sym}${rate}`));
+      }
     }
   }
 
@@ -830,7 +885,7 @@ function buildEscPosReceipt(d: ReceiptData, logo: Uint8Array | null = null, W = 
     if (d.fiscalQrCodeUrl) parts.push(line(cut(`Verify at ${d.fiscalQrCodeUrl.split('/').slice(2, 3).join('')}`, W)));
   }
   parts.push(divider('=', W));
-  if (v.footer) parts.push(line(d.footer ?? 'Core POS'));
+  if (v.footer) parts.push(line(d.footer ?? productFullName()));
   parts.push(...escPosRate(d.rate, W));
   parts.push(
     bytes(LF, LF, LF),
@@ -1584,6 +1639,9 @@ export function buildReceiptHtml(d: ReceiptData, settings?: Partial<ReceiptSetti
   // A receipt ZIMRA has fiscalised needs its QR code and verification code,
   // which only the fiscal layout prints — whatever this device's layout is.
   const layout = isFiscalised(d) ? 'fiscal' : s.layout;
+  // A split sale: each part and the change in its own currency, in place of one method and tendered amount.
+  const split = d.splitPayments ? splitRows(d, (_code, s) => s) : null;
+  const splitChangeHtml = split?.change && v.tendered ? splitRowsHtml([split.change]) : '';
   // The VAT breakdown (Settings > Receipts & Invoices) — every layout prints it when it's on.
   const vatRows = v.tax ? `
 <div class="row"><span>Total Excl VAT</span><span class="v">${cur(net)}</span></div>
@@ -1664,14 +1722,16 @@ ${v.tax ? `
 <div class="row bold"><span>Total Incl</span><span class="v">${cur(gross)}</span></div>
 <div class="divider"></div>` : ''}
 <div class="row bold"><span>TOTAL</span><span class="v">${cur(gross)}</span></div>
+${split ? splitChangeHtml : `
 ${v.tendered && d.amountTendered !== undefined ? `<div class="row"><span>TENDERED</span><span class="v">${cur(d.amountTendered)}</span></div>` : ''}
-${v.tendered && d.change !== undefined && d.change >= 0 ? `<div class="row"><span>CHANGE</span><span class="v">${cur(d.change)}</span></div>` : ''}
+${v.tendered && d.change !== undefined && d.change >= 0 ? `<div class="row"><span>CHANGE</span><span class="v">${cur(d.change)}</span></div>` : ''}`}
 ${loyaltyRows(d)}
 ${v.itemCount ? `<div class="row"><span>ITEMS</span><span class="v">${itemCount}</span></div>` : ''}
 ${v.payment ? `<div class="bold">Payment</div>
 <div class="divider"></div>
+${split ? splitRowsHtml(split.parts) : `
 <div>${d.paymentMethod.replace(/_/g,' ').toUpperCase()} ${currCode}</div>
-${d.amountTendered !== undefined ? `<div>${cur(d.amountTendered)} @ Rate ${sym}${rate}</div>` : ''}` : ''}
+${d.amountTendered !== undefined ? `<div>${cur(d.amountTendered)} @ Rate ${sym}${rate}</div>` : ''}`}` : ''}
 <div class="divider"></div>
 ${d.storePhone && v.phone ? `<div>Tel : ${d.storePhone}</div>` : ''}
 ${d.storeEmail && v.email ? `<div>Email : ${escapeHtml(d.storeEmail)}</div>` : ''}
@@ -1693,7 +1753,7 @@ ${qrImageDataUrl ? `<div class="center"><img src="${qrImageDataUrl}" width="130"
 ${d.fiscalVerificationCode ? `<div class="center">Verification code:</div><div class="center bold">${d.fiscalVerificationCode}</div>` : ''}
 ${d.fiscalQrCodeUrl ? `<div class="center" style="font-size:${9}px;word-break:break-all;">You can verify this receipt manually at<br>${d.fiscalQrCodeUrl.split('/').slice(0, 3).join('/')}/</div>` : ''}
 <div class="solid"></div>` : ''}
-${v.footer ? `<div class="center">${d.footer ?? 'Core POS'}</div>` : ''}
+${v.footer ? `<div class="center">${d.footer ?? productFullName()}</div>` : ''}
 ${rateBlockHtml(d.rate)}
 </body></html>`;
   }
@@ -1732,9 +1792,10 @@ ${d.discount > 0 ? `<div class="row"><span>Discount</span><span class="v">${cur(
 ${vatRows}
 <div class="row bold"><span>TOTAL</span><span class="v">${cur(d.total * rateNum)}</span></div>
 <div class="divider"></div>
+${split ? `${v.payment ? splitRowsHtml(split.parts) : ''}${splitChangeHtml}` : `
 ${v.payment ? `<div>${d.paymentMethod.replace(/_/g,' ').toUpperCase()}</div>` : ''}
 ${v.tendered && d.amountTendered !== undefined ? `<div class="row"><span>Cash</span><span class="v">${cur(d.amountTendered)}</span></div>` : ''}
-${v.tendered && d.change !== undefined && d.change >= 0 ? `<div class="row"><span>Change</span><span class="v">${cur(d.change)}</span></div>` : ''}
+${v.tendered && d.change !== undefined && d.change >= 0 ? `<div class="row"><span>Change</span><span class="v">${cur(d.change)}</span></div>` : ''}`}
 ${loyaltyRows(d)}
 ${v.cashier ? `<div>Cashier: ${d.cashier}</div>` : ''}
 <div class="divider"></div>
@@ -1760,8 +1821,9 @@ ${itemRows}
 <div class="divider"></div>
 ${vatRows}
 <div class="row bold"><span>TOTAL</span><span class="v">${cur(d.total * rateNum)}</span></div>
+${split ? (v.tendered ? splitRowsHtml(split.parts) + splitChangeHtml : '') : `
 ${v.tendered && d.amountTendered !== undefined ? `<div class="row"><span>Paid</span><span class="v">${cur(d.amountTendered)}</span></div>` : ''}
-${v.tendered && d.change !== undefined && d.change >= 0 ? `<div class="row"><span>Change</span><span class="v">${cur(d.change)}</span></div>` : ''}
+${v.tendered && d.change !== undefined && d.change >= 0 ? `<div class="row"><span>Change</span><span class="v">${cur(d.change)}</span></div>` : ''}`}
 ${loyaltyRows(d)}
 <div class="divider"></div>
 ${v.footer ? `<div class="center">${d.footer ?? 'Thank you!'}</div>` : ''}

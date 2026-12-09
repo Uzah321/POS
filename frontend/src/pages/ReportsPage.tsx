@@ -15,6 +15,7 @@ import {
 } from '../components/reports/OperationsReports';
 import StockMovementReport from '../components/reports/StockMovementReport';
 import FeedbackReport from '../components/reports/FeedbackReport';
+import { NEXA_REPORT_TABS, useEdition } from '../lib/edition';
 
 const tabs = ['Sales', 'Sales by Table', 'Sales by Waiter', 'Payments', 'Day Comparison', 'Discounts & Voids', 'Profit & Loss', 'Inventory', 'Stock Movement', 'Cashier Performance', 'Customer Feedback', 'Category Report', 'Daily Summary', 'Monthly Report', 'Stock Variances', 'Weighing Scales', 'Branch Consolidation', 'Cashup History', 'Day End History'];
 // These report tabs carry their own Excel export (see OperationsReports).
@@ -94,6 +95,9 @@ function printCashupReport(records: any[], from: string, to: string, fmt: (n: nu
 
 export default function ReportsPage() {
   const [tab, setTab] = useState('Sales');
+  // Nexa has six of the tabs (lib/edition.ts).
+  const edition = useEdition();
+  const shownTabs = edition === 'core' ? tabs : tabs.filter((t) => NEXA_REPORT_TABS.includes(t));
   const [from, setFrom] = useState(format(subDays(new Date(), 30), 'yyyy-MM-dd'));
   const [to, setTo] = useState(format(new Date(), 'yyyy-MM-dd'));
   const [dailyDate, setDailyDate] = useState(format(new Date(), 'yyyy-MM-dd'));
@@ -340,7 +344,7 @@ export default function ReportsPage() {
 
       {/* Tabs */}
       <div className="flex flex-wrap border-b border-gray-200">
-        {tabs.map((t) => (
+        {shownTabs.map((t) => (
           <button type="button" key={t} onClick={() => { setTab(t); setSelectedScaleId(null); }}
             className={`px-4 py-2.5 text-sm font-medium transition-colors border-b-2 -mb-px whitespace-nowrap ${tab === t ? 'border-amber-500 text-amber-600' : 'border-transparent text-gray-500 hover:text-gray-700'}`}>
             {t}

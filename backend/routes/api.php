@@ -41,12 +41,18 @@ Route::get('/currencies', [CurrencyController::class, 'index']); // public — n
 Route::get('/time', fn () => response()
     ->json(['now_ms' => (int) floor(microtime(true) * 1000), 'timezone' => \App\Support\ShopTime::zone()])
     ->header('Cache-Control', 'no-store'));
+// Which version this site runs — Core or Nexa (App\Support\Edition) — for the sign-in page's name and logo.
+Route::get('/edition', fn () => response()
+    ->json(['edition' => \App\Support\Edition::current(), 'name' => \App\Support\Edition::name()])
+    ->header('Cache-Control', 'no-store'));
 
 // "Scan to rate us" — the QR code on a receipt opens /rate, which reads and
 // posts these. Public: it's the shop's customers, on their own phones.
-Route::get('/feedback/page', [\App\Http\Controllers\Api\FeedbackController::class, 'page'])->middleware('throttle:60,1');
-Route::post('/feedback', [\App\Http\Controllers\Api\FeedbackController::class, 'store'])->middleware('throttle:10,1');
-Route::get('/feedback/photos/{photo}/image', [\App\Http\Controllers\Api\ImageController::class, 'feedbackPhoto']);
+Route::middleware('edition:feedback')->group(function () {
+    Route::get('/feedback/page', [\App\Http\Controllers\Api\FeedbackController::class, 'page'])->middleware('throttle:60,1');
+    Route::post('/feedback', [\App\Http\Controllers\Api\FeedbackController::class, 'store'])->middleware('throttle:10,1');
+    Route::get('/feedback/photos/{photo}/image', [\App\Http\Controllers\Api\ImageController::class, 'feedbackPhoto']);
+});
 
 // Downloadable desktop shortcut that opens this Core POS site in the browser,
 // one per kind of computer: .url for Windows, .webloc for Mac, .desktop for
@@ -56,6 +62,8 @@ Route::get('/feedback/photos/{photo}/image', [\App\Http\Controllers\Api\ImageCon
 // every other path falls through to the static SPA.
 Route::get('/download/core-shortcut.{type}', function (string $type) {
     $url = url('/');
+    // "Core POS" or "Nexa POS", as the site runs (App\Support\Edition).
+    $name = \App\Support\Edition::name() . ' POS';
     [$content, $mime] = match ($type) {
         'url' => ["[InternetShortcut]\r\nURL={$url}\r\n", 'application/internet-shortcut'],
         'webloc' => [
@@ -64,12 +72,12 @@ Route::get('/download/core-shortcut.{type}', function (string $type) {
             . "<plist version=\"1.0\">\n<dict>\n\t<key>URL</key>\n\t<string>" . e($url) . "</string>\n</dict>\n</plist>\n",
             'application/x-apple-plist',
         ],
-        'desktop' => ["[Desktop Entry]\nVersion=1.0\nType=Link\nName=Core POS\nURL={$url}\nIcon=web-browser\n", 'application/x-desktop'],
+        'desktop' => ["[Desktop Entry]\nVersion=1.0\nType=Link\nName={$name}\nURL={$url}\nIcon=web-browser\n", 'application/x-desktop'],
     };
 
     return response($content)
         ->header('Content-Type', $mime)
-        ->header('Content-Disposition', "attachment; filename=\"Core POS.{$type}\"");
+        ->header('Content-Disposition', "attachment; filename=\"{$name}.{$type}\"");
 })->whereIn('type', ['url', 'webloc', 'desktop']);
 
 // The Core POS Android app for handheld tills (the Flutter project in mobile/),
@@ -128,23 +136,29 @@ Route::middleware(['auth:sanctum', 'license'])->group(function () {
 
     // Products
     Route::get('/products/search', [ProductController::class, 'search']);
-    Route::get('/products/{product}/ingredients', [ProductIngredientController::class, 'index']);
-    Route::put('/products/{product}/ingredients', [ProductIngredientController::class, 'sync']);
-    Route::get('/products/{product}/case-unit', [ProductCaseUnitController::class, 'show']);
-    Route::put('/products/{product}/case-unit', [ProductCaseUnitController::class, 'set']);
-    Route::get('/case-units/pending-breaks', [ProductCaseUnitController::class, 'pendingBreaks']);
-    Route::post('/products/{product}/dismiss-bulk-flag', [ProductCaseUnitController::class, 'dismiss']);
+    Route::middleware('edition:ingredients')->group(function () {
+        Route::get('/products/{product}/ingredients', [ProductIngredientController::class, 'index']);
+        Route::put('/products/{product}/ingredients', [ProductIngredientController::class, 'sync']);
+    });
+    Route::middleware('edition:production')->group(function () {
+        Route::get('/products/{product}/case-unit', [ProductCaseUnitController::class, 'show']);
+        Route::put('/products/{product}/case-unit', [ProductCaseUnitController::class, 'set']);
+        Route::get('/case-units/pending-breaks', [ProductCaseUnitController::class, 'pendingBreaks']);
+        Route::post('/products/{product}/dismiss-bulk-flag', [ProductCaseUnitController::class, 'dismiss']);
+    });
     Route::apiResource('products', ProductController::class);
 
     // Ingredients — raw materials consumed by recipes, a separate entity from Products
-    Route::get('/ingredients/{ingredient}/vendors', [IngredientController::class, 'vendors']);
-    Route::put('/ingredients/{ingredient}/vendors', [IngredientController::class, 'syncVendors']);
-    Route::get('/ingredients/{ingredient}/ordering', [IngredientController::class, 'ordering']);
-    Route::put('/ingredients/{ingredient}/ordering', [IngredientController::class, 'syncOrdering']);
-    Route::post('/ingredients/{ingredient}/add-stock', [IngredientController::class, 'addStock']);
-    Route::post('/ingredients/{ingredient}/subtract-stock', [IngredientController::class, 'subtractStock']);
-    Route::get('/ingredients/{ingredient}/stock-history', [IngredientController::class, 'stockHistory']);
-    Route::apiResource('ingredients', IngredientController::class);
+    Route::middleware('edition:ingredients')->group(function () {
+        Route::get('/ingredients/{ingredient}/vendors', [IngredientController::class, 'vendors']);
+        Route::put('/ingredients/{ingredient}/vendors', [IngredientController::class, 'syncVendors']);
+        Route::get('/ingredients/{ingredient}/ordering', [IngredientController::class, 'ordering']);
+        Route::put('/ingredients/{ingredient}/ordering', [IngredientController::class, 'syncOrdering']);
+        Route::post('/ingredients/{ingredient}/add-stock', [IngredientController::class, 'addStock']);
+        Route::post('/ingredients/{ingredient}/subtract-stock', [IngredientController::class, 'subtractStock']);
+        Route::get('/ingredients/{ingredient}/stock-history', [IngredientController::class, 'stockHistory']);
+        Route::apiResource('ingredients', IngredientController::class);
+    });
 
     // Sales
     Route::get('/sales/held', [SaleController::class, 'heldSales']);
@@ -181,7 +195,7 @@ Route::middleware(['auth:sanctum', 'license'])->group(function () {
     // Loyalty — each action checks its own permission (LoyaltyController):
     // the till's (create_sales / manage_customers), history (view_customers /
     // view_loyalty), adjustments (adjust_loyalty), dashboard (view_loyalty).
-    Route::prefix('loyalty')->controller(\App\Http\Controllers\Api\LoyaltyController::class)->group(function () {
+    Route::prefix('loyalty')->middleware('edition:loyalty')->controller(\App\Http\Controllers\Api\LoyaltyController::class)->group(function () {
         Route::post('/customers', 'register');
         Route::get('/customers/{customer}', 'show');
         Route::get('/customers/{customer}/checkout', 'checkout');
@@ -197,24 +211,30 @@ Route::middleware(['auth:sanctum', 'license'])->group(function () {
     });
 
     // Suppliers
-    Route::apiResource('suppliers', SupplierController::class);
+    Route::middleware('edition:purchases')->group(function () {
+        Route::apiResource('suppliers', SupplierController::class);
 
-    // Purchase Orders
-    Route::post('/purchase-orders/{purchaseOrder}/approve', [PurchaseOrderController::class, 'approve']);
-    Route::post('/purchase-orders/{purchaseOrder}/receive', [PurchaseOrderController::class, 'receive']);
-    Route::apiResource('purchase-orders', PurchaseOrderController::class)->except(['update', 'destroy']);
+        // Purchase Orders
+        Route::post('/purchase-orders/{purchaseOrder}/approve', [PurchaseOrderController::class, 'approve']);
+        Route::post('/purchase-orders/{purchaseOrder}/receive', [PurchaseOrderController::class, 'receive']);
+        Route::apiResource('purchase-orders', PurchaseOrderController::class)->except(['update', 'destroy']);
+    });
 
     // Production runs: ingredients / raw materials in, finished goods out (ProductionController)
-    Route::get('/production/plan', [\App\Http\Controllers\Api\ProductionController::class, 'plan'])->middleware('permission:view_inventory');
-    Route::post('/production', [\App\Http\Controllers\Api\ProductionController::class, 'store'])->middleware('permission:manage_inventory');
+    Route::middleware('edition:production')->group(function () {
+        Route::get('/production/plan', [\App\Http\Controllers\Api\ProductionController::class, 'plan'])->middleware('permission:view_inventory');
+        Route::post('/production', [\App\Http\Controllers\Api\ProductionController::class, 'store'])->middleware('permission:manage_inventory');
+    });
 
     // Inventory
     Route::get('/inventory/stock-levels', [InventoryController::class, 'stockLevels']);
     Route::post('/inventory/adjust', [InventoryController::class, 'adjust']);
     Route::get('/inventory/adjustments', [InventoryController::class, 'adjustments']);
-    Route::get('/inventory/transfers', [InventoryController::class, 'transferIndex']);
-    Route::post('/inventory/transfers', [InventoryController::class, 'createTransfer']);
-    Route::post('/inventory/transfers/{stockTransfer}/receive', [InventoryController::class, 'receiveTransfer']);
+    Route::middleware('edition:transfers')->group(function () {
+        Route::get('/inventory/transfers', [InventoryController::class, 'transferIndex']);
+        Route::post('/inventory/transfers', [InventoryController::class, 'createTransfer']);
+        Route::post('/inventory/transfers/{stockTransfer}/receive', [InventoryController::class, 'receiveTransfer']);
+    });
     Route::post('/inventory/import', [InventoryController::class, 'importStock']);
     Route::get('/inventory/import-template', [InventoryController::class, 'importTemplate']);
 
@@ -236,32 +256,40 @@ Route::middleware(['auth:sanctum', 'license'])->group(function () {
         Route::get('/reports/sales-trend', [ReportController::class, 'salesTrend']);
     });
     Route::middleware('permission:view_reports')->group(function () {
+        // Nexa's reports: Sales, Payments, Daily Summary, Inventory (and Stock Levels' valuation).
         Route::get('/reports/sales', [ReportController::class, 'salesReport']);
         Route::get('/reports/inventory', [ReportController::class, 'inventoryReport']);
-        Route::get('/reports/stock-movement', [ReportController::class, 'stockMovement']);
-        // Reports > Customer Feedback: what customers said on the "Scan to rate us" page.
-        Route::get('/feedback', [\App\Http\Controllers\Api\FeedbackController::class, 'index']);
-        Route::delete('/feedback/{feedback}', [\App\Http\Controllers\Api\FeedbackController::class, 'destroy'])->middleware('permission:manage_settings');
         Route::get('/reports/stock-valuation', [ReportController::class, 'stockValuation']);
-        Route::get('/reports/profit-loss', [ReportController::class, 'profitLoss']);
-        Route::get('/reports/cashier-performance', [ReportController::class, 'cashierPerformance']);
-        Route::get('/reports/sales-by-table', [ReportController::class, 'salesByTable']);
-        Route::get('/reports/sales-by-waiter', [ReportController::class, 'salesByWaiter']);
         Route::get('/reports/payments', [ReportController::class, 'paymentsReport']);
-        Route::get('/reports/day-comparison', [ReportController::class, 'dayComparison']);
-        Route::get('/reports/discounts-voids', [ReportController::class, 'discountsVoids']);
-        Route::get('/reports/categories', [ReportController::class, 'categoryReport']);
         Route::get('/reports/daily', [ReportController::class, 'dailyReport']);
-        Route::get('/reports/monthly', [ReportController::class, 'monthlyReport']);
-        Route::get('/reports/scales', [ReportController::class, 'scalesReport']);
-        Route::get('/reports/stock-variances', [ReportController::class, 'stockVariances']);
         Route::get('/reports/daily/pdf', [ReportController::class, 'dailyPdf']);
-        Route::get('/reports/monthly/pdf', [ReportController::class, 'monthlyPdf']);
+
+        // Reports > Customer Feedback: what customers said on the "Scan to rate us" page.
+        Route::middleware('edition:feedback')->group(function () {
+            Route::get('/feedback', [\App\Http\Controllers\Api\FeedbackController::class, 'index']);
+            Route::delete('/feedback/{feedback}', [\App\Http\Controllers\Api\FeedbackController::class, 'destroy'])->middleware('permission:manage_settings');
+        });
+        Route::get('/reports/scales', [ReportController::class, 'scalesReport'])->middleware('edition:scales');
+
+        // Core's own reports.
+        Route::middleware('edition:advanced_reports')->group(function () {
+            Route::get('/reports/stock-movement', [ReportController::class, 'stockMovement']);
+            Route::get('/reports/profit-loss', [ReportController::class, 'profitLoss']);
+            Route::get('/reports/cashier-performance', [ReportController::class, 'cashierPerformance']);
+            Route::get('/reports/sales-by-table', [ReportController::class, 'salesByTable']);
+            Route::get('/reports/sales-by-waiter', [ReportController::class, 'salesByWaiter']);
+            Route::get('/reports/day-comparison', [ReportController::class, 'dayComparison']);
+            Route::get('/reports/discounts-voids', [ReportController::class, 'discountsVoids']);
+            Route::get('/reports/categories', [ReportController::class, 'categoryReport']);
+            Route::get('/reports/monthly', [ReportController::class, 'monthlyReport']);
+            Route::get('/reports/stock-variances', [ReportController::class, 'stockVariances']);
+            Route::get('/reports/monthly/pdf', [ReportController::class, 'monthlyPdf']);
+        });
     });
 
     // Branch comparison — admin-only, deliberately spans every branch so an
     // admin can see at a glance which branch is doing well.
-    Route::middleware('role:admin')->group(function () {
+    Route::middleware(['role:admin', 'edition:branches'])->group(function () {
         Route::get('/reports/branch-comparison', [ReportController::class, 'branchComparison']);
     });
 
@@ -277,7 +305,7 @@ Route::middleware(['auth:sanctum', 'license'])->group(function () {
     Route::patch('/shift-end/{shiftEnd}/reopen', [\App\Http\Controllers\Api\ShiftEndController::class, 'reopen']);
 
     // Currency exchanges — cash changed between a currency and USD; never a sale.
-    Route::middleware('permission:convert_currency')->group(function () {
+    Route::middleware(['permission:convert_currency', 'edition:currency_exchange'])->group(function () {
         Route::get('/currency-exchanges', [\App\Http\Controllers\Api\CurrencyExchangeController::class, 'index']);
         Route::get('/currency-exchanges/drawer', [\App\Http\Controllers\Api\CurrencyExchangeController::class, 'drawer']);
         Route::get('/currency-exchanges/cashiers', [\App\Http\Controllers\Api\CurrencyExchangeController::class, 'cashiers']);
@@ -298,8 +326,11 @@ Route::middleware(['auth:sanctum', 'license'])->group(function () {
     });
 
     // Branches — matches /branches frontend route's manage_settings gate
+    // Nexa is one shop: its branch list stays readable (filters, staff, tills), adding to it doesn't.
     Route::middleware('permission:manage_settings')->group(function () {
-        Route::apiResource('branches', \App\Http\Controllers\Api\BranchController::class);
+        Route::apiResource('branches', \App\Http\Controllers\Api\BranchController::class)->only(['index', 'show']);
+        Route::apiResource('branches', \App\Http\Controllers\Api\BranchController::class)->only(['store', 'update', 'destroy'])
+            ->middleware('edition:branches');
     });
 
     // Categories, Brands, Units, etc.
@@ -358,21 +389,25 @@ Route::middleware(['auth:sanctum', 'license'])->group(function () {
         Route::get('/settings/current', [\App\Http\Controllers\Api\SettingController::class, 'index']);
         Route::get('/settings/zimra-vat', [\App\Http\Controllers\Api\SettingController::class, 'zimraVat']);
         Route::post('/settings', [\App\Http\Controllers\Api\SettingController::class, 'update']);
-        Route::post('/settings/test-email', [\App\Http\Controllers\Api\SettingController::class, 'testEmail'])->middleware('throttle:10,1');
+        Route::post('/settings/test-email', [\App\Http\Controllers\Api\SettingController::class, 'testEmail'])->middleware(['throttle:10,1', 'edition:email']);
         // Settings > Customer Feedback: the shop's photos on the rating page.
-        Route::get('/feedback/photos', [\App\Http\Controllers\Api\FeedbackController::class, 'photos']);
-        Route::post('/feedback/photos', [\App\Http\Controllers\Api\FeedbackController::class, 'addPhoto']);
-        Route::post('/feedback/photos/order', [\App\Http\Controllers\Api\FeedbackController::class, 'orderPhotos']);
-        Route::delete('/feedback/photos/{photo}', [\App\Http\Controllers\Api\FeedbackController::class, 'removePhoto']);
+        Route::middleware('edition:feedback')->group(function () {
+            Route::get('/feedback/photos', [\App\Http\Controllers\Api\FeedbackController::class, 'photos']);
+            Route::post('/feedback/photos', [\App\Http\Controllers\Api\FeedbackController::class, 'addPhoto']);
+            Route::post('/feedback/photos/order', [\App\Http\Controllers\Api\FeedbackController::class, 'orderPhotos']);
+            Route::delete('/feedback/photos/{photo}', [\App\Http\Controllers\Api\FeedbackController::class, 'removePhoto']);
+        });
         // Settings > WhatsApp
-        Route::get('/whatsapp/status', [\App\Http\Controllers\Api\WhatsAppController::class, 'status']);
-        Route::post('/whatsapp/templates', [\App\Http\Controllers\Api\WhatsAppController::class, 'submitTemplates'])->middleware('throttle:10,1');
-        Route::post('/whatsapp/test', [\App\Http\Controllers\Api\WhatsAppController::class, 'test'])->middleware('throttle:10,1');
-        Route::post('/whatsapp/webhook/subscribe', [\App\Http\Controllers\Api\WhatsAppController::class, 'subscribe'])->middleware('throttle:10,1');
+        Route::middleware('edition:whatsapp')->group(function () {
+            Route::get('/whatsapp/status', [\App\Http\Controllers\Api\WhatsAppController::class, 'status']);
+            Route::post('/whatsapp/templates', [\App\Http\Controllers\Api\WhatsAppController::class, 'submitTemplates'])->middleware('throttle:10,1');
+            Route::post('/whatsapp/test', [\App\Http\Controllers\Api\WhatsAppController::class, 'test'])->middleware('throttle:10,1');
+            Route::post('/whatsapp/webhook/subscribe', [\App\Http\Controllers\Api\WhatsAppController::class, 'subscribe'])->middleware('throttle:10,1');
+        });
     });
 
     // Audit log — matches /audit-logs frontend route's manage_settings gate
-    Route::middleware('permission:manage_settings')->group(function () {
+    Route::middleware(['permission:manage_settings', 'edition:audit_log'])->group(function () {
         Route::get('/audit-logs', [\App\Http\Controllers\Api\AuditLogController::class, 'index']);
         Route::get('/audit-logs/users', [\App\Http\Controllers\Api\AuditLogController::class, 'filterUsers']);
         Route::get('/audit-logs/types', [\App\Http\Controllers\Api\AuditLogController::class, 'filterTypes']);
@@ -393,21 +428,26 @@ Route::middleware(['auth:sanctum', 'license'])->group(function () {
     Route::post('/notifications/mark-all-read', fn() => auth()->user()->unreadNotifications()->update(['read_at' => now()]));
 
     // Laybys
-    Route::post('/laybys/{layby}/payment', [LaybyController::class, 'addPayment']);
-    Route::post('/laybys/{layby}/cancel', [LaybyController::class, 'cancel']);
-    Route::apiResource('laybys', LaybyController::class)->only(['index','store','show']);
+    Route::middleware('edition:layby')->group(function () {
+        Route::post('/laybys/{layby}/payment', [LaybyController::class, 'addPayment']);
+        Route::post('/laybys/{layby}/cancel', [LaybyController::class, 'cancel']);
+        Route::apiResource('laybys', LaybyController::class)->only(['index','store','show']);
+    });
 
     // Quotations
-    Route::apiResource('quotations', QuotationController::class)->only(['index','store','show','update','destroy']);
+    Route::apiResource('quotations', QuotationController::class)->only(['index','store','show','update','destroy'])
+        ->middleware('edition:quotations');
 
     // Stock Transfers
-    Route::post('/stock-transfers/{stockTransfer}/dispatch', [StockTransferController::class, 'dispatch']);
-    Route::post('/stock-transfers/{stockTransfer}/receive', [StockTransferController::class, 'receive']);
-    Route::post('/stock-transfers/{stockTransfer}/cancel', [StockTransferController::class, 'cancel']);
-    Route::apiResource('stock-transfers', StockTransferController::class)->only(['index','store','show']);
+    Route::middleware('edition:transfers')->group(function () {
+        Route::post('/stock-transfers/{stockTransfer}/dispatch', [StockTransferController::class, 'dispatch']);
+        Route::post('/stock-transfers/{stockTransfer}/receive', [StockTransferController::class, 'receive']);
+        Route::post('/stock-transfers/{stockTransfer}/cancel', [StockTransferController::class, 'cancel']);
+        Route::apiResource('stock-transfers', StockTransferController::class)->only(['index','store','show']);
+    });
 
     // Stocktakes — matches /stocktake frontend route's manage_stocktake gate
-    Route::middleware('permission:manage_stocktake')->group(function () {
+    Route::middleware(['permission:manage_stocktake', 'edition:stocktake'])->group(function () {
         Route::post('/stocktakes/{stocktake}/complete', [StocktakeController::class, 'complete']);
         Route::apiResource('stocktakes', StocktakeController::class)->only(['index','store','show','update']);
     });
@@ -416,14 +456,14 @@ Route::middleware(['auth:sanctum', 'license'])->group(function () {
     Route::apiResource('product-batches', ProductBatchController::class);
 
     // Commissions — matches /commissions frontend route's view_reports gate
-    Route::middleware('permission:view_reports')->group(function () {
+    Route::middleware(['permission:view_reports', 'edition:finance'])->group(function () {
         Route::get('/commissions/report', [CommissionController::class, 'report']);
         Route::post('/commissions/mark-paid', [CommissionController::class, 'markPaid']);
         Route::get('/commissions', [CommissionController::class, 'index']);
     });
 
     // Webhooks — matches /webhooks frontend route's manage_settings gate
-    Route::middleware('permission:manage_settings')->group(function () {
+    Route::middleware(['permission:manage_settings', 'edition:webhooks'])->group(function () {
         Route::post('/webhooks/{webhook}/test', [WebhookController::class, 'test']);
         Route::apiResource('webhooks', WebhookController::class);
     });
@@ -432,13 +472,13 @@ Route::middleware(['auth:sanctum', 'license'])->group(function () {
     // gate. This previously had NO gate at all: any authenticated user (e.g. a cashier)
     // could grant any role — including their own — arbitrary permissions via
     // PUT /roles/{role}. That's a live privilege-escalation hole, not just a UX gap.
-    Route::middleware('permission:manage_settings')->group(function () {
+    Route::middleware(['permission:manage_settings', 'edition:roles'])->group(function () {
         Route::get('/roles', [RolePermissionController::class, 'index']);
         Route::put('/roles/{role}', [RolePermissionController::class, 'updateRole']);
     });
 
     // Backup — matches /backups frontend route's manage_settings gate
-    Route::middleware('permission:manage_settings')->group(function () {
+    Route::middleware(['permission:manage_settings', 'edition:backups'])->group(function () {
         Route::get('/backups', [BackupController::class, 'index']);
         Route::post('/backups', [BackupController::class, 'create']);
         Route::get('/backups/{file}/download', [BackupController::class, 'download']);
@@ -446,25 +486,23 @@ Route::middleware(['auth:sanctum', 'license'])->group(function () {
 
     // Scheduled Reports — no frontend consumer yet; gated the same as other
     // backend-admin config resources so it isn't left open by default.
-    Route::middleware('permission:manage_settings')->group(function () {
+    Route::middleware(['permission:manage_settings', 'edition:email'])->group(function () {
         Route::apiResource('scheduled-reports', ScheduledReportController::class);
     });
 
     // Low-stock alerts
     Route::middleware('permission:view_reports')->group(function () {
         Route::get('/reports/low-stock', [ReportController::class, 'lowStock']);
-        Route::get('/reports/vat', [ReportController::class, 'vatReport']);
-
-        // Consolidation & CSV exports
-        Route::get('/reports/branch-consolidation', [ReportController::class, 'branchConsolidation']);
         Route::get('/reports/daily/csv', [ReportController::class, 'dailyCsv']);
-        Route::get('/reports/monthly/csv', [ReportController::class, 'monthlyCsv']);
+        Route::get('/reports/vat', [ReportController::class, 'vatReport'])->middleware('edition:advanced_reports');
+        Route::get('/reports/monthly/csv', [ReportController::class, 'monthlyCsv'])->middleware('edition:advanced_reports');
+        Route::get('/reports/branch-consolidation', [ReportController::class, 'branchConsolidation'])->middleware('edition:branches');
     });
 
     // Financial summary — matches /financial-report frontend route's
     // view_financial_reports gate (kept separate from view_reports so a role
     // can see general reports without seeing financials, or vice versa).
-    Route::middleware('permission:view_financial_reports')->group(function () {
+    Route::middleware(['permission:view_financial_reports', 'edition:finance'])->group(function () {
         Route::get('/reports/financial-summary', [ReportController::class, 'financialSummary']);
 
         // Balance sheet — viewing matches the /balance-sheet frontend route's
@@ -483,14 +521,14 @@ Route::middleware(['auth:sanctum', 'license'])->group(function () {
     });
 
     // EcoCash agent banking — matches /ecocash frontend route's view_reports gate
-    Route::middleware('permission:view_reports')->group(function () {
+    Route::middleware(['permission:view_reports', 'edition:ecocash'])->group(function () {
         Route::get('/ecocash/summary', [EcocashController::class, 'summary']);
         Route::post('/ecocash/{ecocashTransaction}/reverse', [EcocashController::class, 'reverse']);
         Route::apiResource('ecocash', EcocashController::class)->only(['index', 'store']);
     });
 
     // Cashflow, Salaries, Rentals — all match their frontend routes' view_reports gate
-    Route::middleware('permission:view_reports')->group(function () {
+    Route::middleware(['permission:view_reports', 'edition:finance'])->group(function () {
         // {cashflowEntry}, the controller's parameter: as {cashflow} nothing was found, and editing or deleting an entry quietly did nothing.
         Route::apiResource('cashflow', CashflowController::class)->only(['index', 'store', 'update', 'destroy'])->parameters(['cashflow' => 'cashflowEntry']);
 
@@ -503,7 +541,7 @@ Route::middleware(['auth:sanctum', 'license'])->group(function () {
     });
 
     // Stock Reconciliation
-    Route::get('/stock-reconciliation', [StockReconciliationController::class, 'reconcile']);
+    Route::get('/stock-reconciliation', [StockReconciliationController::class, 'reconcile'])->middleware('edition:stocktake');
 
     // PIN auth
     Route::post('/auth/pin-login', [AuthController::class, 'pinLogin'])->middleware('throttle:5,1');

@@ -5,6 +5,7 @@ import { Bell, AlertTriangle, PackageX, Wallet, Loader2, Wheat } from 'lucide-re
 import { inventoryApi, ingredientsApi } from '../../api';
 import api from '../../lib/axios';
 import { useAuthStore } from '../../stores/authStore';
+import { hasPart, useEdition } from '../../lib/edition';
 
 interface StockRow {
   id: number;
@@ -40,6 +41,8 @@ export default function NotificationBell({ dark = false }: { dark?: boolean }) {
     return () => document.removeEventListener('mousedown', onClickOutside);
   }, []);
 
+  // Ingredients are Core's; a Nexa site has none to warn about.
+  const edition = useEdition();
   const { data: lowStock, isLoading: loadingLow } = useQuery({
     queryKey: ['notif-low-stock'],
     queryFn: () => inventoryApi.stockLevels({ filter: 'low', per_page: 5 }).then(r => r.data?.data),
@@ -55,6 +58,7 @@ export default function NotificationBell({ dark = false }: { dark?: boolean }) {
   const { data: outIngredients, isLoading: loadingOutIngredients } = useQuery({
     queryKey: ['notif-out-ingredients'],
     queryFn: () => ingredientsApi.list({ filter: 'out', per_page: 5 }).then(r => r.data?.data),
+    enabled: hasPart('ingredients', edition),
     refetchInterval: 60000,
     staleTime: 0,
   });

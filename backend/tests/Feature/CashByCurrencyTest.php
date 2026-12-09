@@ -147,6 +147,72 @@ class CashByCurrencyTest extends TestCase
         $this->assertSame(0, $s['unrecorded_currency_sales']);
     }
 
+    public function test_a_sale_split_across_currencies_records_each_part_in_its_own(): void
+    {
+        // $14: $10 cash in USD, the other $4 as R74 cash, the till showing USD.
+        $id = $this->actingAs($this->cashier, 'sanctum')->postJson('/api/sales', [
+            'branch_id'     => $this->branch->id,
+            'items'         => [['product_id' => $this->ten->id, 'quantity' => 1, 'unit_price' => 10], ['product_id' => $this->four->id, 'quantity' => 1, 'unit_price' => 4]],
+            'payments'      => [
+                ['method' => 'cash', 'amount' => 10, 'currency_code' => 'USD', 'exchange_rate' => 1],
+                ['method' => 'cash', 'amount' => 4, 'currency_code' => 'ZAR', 'exchange_rate' => 18.5],
+            ],
+            'currency_code' => 'USD',
+            'exchange_rate' => 1,
+        ])->assertCreated()->json('data.id');
+
+        $sale = Sale::findOrFail($id);
+        $this->assertSame('USD', $sale->currency_code);
+        $this->assertEqualsWithDelta(14, (float) $sale->amount_paid, 0.000001);
+        $this->assertEqualsWithDelta(0, (float) $sale->change_due, 0.000001);
+        $this->assertEquals(['USD', 'ZAR'], SalePayment::where('sale_id', $id)->orderBy('id')->pluck('currency_code')->all());
+
+        // A card part in ZiG on the same till; a part naming no currency takes the sale's.
+        $this->actingAs($this->cashier, 'sanctum')->postJson('/api/sales', [
+            'branch_id'     => $this->branch->id,
+            'items'         => [['product_id' => $this->five->id, 'quantity' => 1, 'unit_price' => 5]],
+            'payments'      => [['method' => 'card', 'amount' => 3, 'currency_code' => 'ZWG', 'exchange_rate' => 26.8], ['method' => 'cash', 'amount' => 2]],
+            'currency_code' => 'USD',
+        ])->assertCreated();
+
+        $s = $this->shift();
+        $this->assertEqualsWithDelta(12, $this->line($s['cash_by_currency'], 'USD')['expected'], 0.001);
+        $this->assertEqualsWithDelta(74, $this->line($s['cash_by_currency'], 'ZAR')['expected'], 0.001);
+        $this->assertEqualsWithDelta(0, $this->line($s['cash_by_currency'], 'ZWG')['expected'], 0.001);
+        $card = collect($s['payments_by_currency'])->first(fn ($p) => $p['method'] === 'card' && $p['currency'] === 'ZWG');
+        $this->assertEqualsWithDelta(80.4, $card['amount'], 0.001);
+        $this->assertSame(0, $s['unrecorded_currency_sales']);
+    }
+
+    public function test_a_tab_closed_with_a_split_across_currencies_records_each_part_in_its_own(): void
+    {
+        // A restaurant tab of $14, paid $10 in USD cash and the other $4 by card in rand.
+        $tab = $this->actingAs($this->cashier, 'sanctum')->postJson('/api/sales', [
+            'branch_id' => $this->branch->id,
+            'status'    => 'open',
+            'items'     => [['product_id' => $this->ten->id, 'quantity' => 1, 'unit_price' => 10], ['product_id' => $this->four->id, 'quantity' => 1, 'unit_price' => 4]],
+        ])->assertCreated()->json('data.id');
+
+        $this->postJson("/api/sales/{$tab}/close-tab", [
+            'payments'      => [
+                ['method' => 'cash', 'amount' => 10, 'currency_code' => 'USD', 'exchange_rate' => 1],
+                ['method' => 'card', 'amount' => 4, 'currency_code' => 'ZAR', 'exchange_rate' => 18.5],
+            ],
+            'currency_code' => 'USD',
+            'exchange_rate' => 1,
+        ])->assertOk();
+
+        $sale = Sale::findOrFail($tab);
+        $this->assertSame('completed', $sale->status);
+        $this->assertEqualsWithDelta(0, (float) $sale->change_due, 0.000001);
+        $this->assertEquals(['USD', 'ZAR'], SalePayment::where('sale_id', $tab)->orderBy('id')->pluck('currency_code')->all());
+
+        $s = $this->shift();
+        $this->assertEqualsWithDelta(10, $this->line($s['cash_by_currency'], 'USD')['expected'], 0.001);
+        $card = collect($s['payments_by_currency'])->first(fn ($p) => $p['method'] === 'card' && $p['currency'] === 'ZAR');
+        $this->assertEqualsWithDelta(74, $card['amount'], 0.001);
+    }
+
     public function test_each_currency_is_counted_against_its_own_expected_cash(): void
     {
         $this->trade();

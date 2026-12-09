@@ -177,7 +177,8 @@ class ExpenseController extends BaseApiController
                 ->orderBy('name')
                 ->get(['id', 'name', 'amount', 'branch_id'])
             : collect();
-        $leases = Rental::where('flow_type', 'expense')
+        // Leases are Core's (Finance > Rentals); a Nexa site has none to offer.
+        $leases = ! \App\Support\Edition::allows('finance') ? collect() : Rental::where('flow_type', 'expense')
             ->where('status', 'active')
             ->when($branchId, fn($q) => $q->where('branch_id', $branchId))
             ->orderBy('property_name')
@@ -279,9 +280,10 @@ class ExpenseController extends BaseApiController
         return $rental->id;
     }
 
+    /** Paying from a balance-sheet account: Core's (a Nexa site has no balance sheet), for admins and accountants. */
     private function canUseAccounts(User $user): bool
     {
-        return $user->hasRole('admin') || $user->can('manage_balance_sheet');
+        return \App\Support\Edition::allows('finance') && ($user->hasRole('admin') || $user->can('manage_balance_sheet'));
     }
 
     /** The branch a new expense belongs to: an admin may choose (default: their own); anyone else, their own. */

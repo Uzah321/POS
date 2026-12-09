@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { productName, useEdition } from '../lib/edition';
 import { useNavigate } from 'react-router-dom';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
@@ -34,6 +35,8 @@ function loadRemembered(): { username: string; side: Side } | null {
 }
 
 export default function LoginPage() {
+  // Core or Nexa: the name beside the logo (lib/edition.ts).
+  const edition = useEdition();
   const remembered = loadRemembered();
   const [showPw, setShowPw] = useState(false);
   const [side, setSide] = useState<Side>(remembered?.side ?? 'front');
@@ -143,7 +146,7 @@ export default function LoginPage() {
           <div className="flex items-center justify-center gap-3">
             <BrandLogo size={52} />
             <div>
-              <h1 className="text-3xl sm:text-4xl font-extrabold tracking-tight text-slate-900 leading-none">Core <span className="text-blue-600">POS</span></h1>
+              <h1 className="text-3xl sm:text-4xl font-extrabold tracking-tight text-slate-900 leading-none">{productName(edition)} <span className="text-blue-600">POS</span></h1>
               <p className="text-sm text-slate-600 tracking-[0.12em] mt-1.5">Simple. Smart. Sales.</p>
             </div>
           </div>

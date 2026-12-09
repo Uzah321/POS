@@ -33,9 +33,10 @@ final class Feedback
     /** The most photos of the shop the page shows (Settings > Customer Feedback). */
     public const MAX_PHOTOS = 6;
 
+    /** Switched on in Settings > Customer Feedback, on a site that has it (Core — see Edition). */
     public static function enabled(): bool
     {
-        return filter_var(Setting::get('feedback_enabled', false), FILTER_VALIDATE_BOOLEAN);
+        return filter_var(Setting::get('feedback_enabled', false), FILTER_VALIDATE_BOOLEAN) && Edition::allows('feedback');
     }
 
     /** The receipt's code: the link to rate it carries this beside its reference. */

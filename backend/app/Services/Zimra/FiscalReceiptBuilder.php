@@ -39,7 +39,7 @@ class FiscalReceiptBuilder
         $receiptLines = [...$receiptLines, ...$discountLines];
 
         $receiptTaxes = $this->buildReceiptTaxes($taxGroups, $discountLines);
-        $receiptPayments = $this->buildReceiptPayments($sale->payments);
+        $receiptPayments = $this->buildReceiptPayments($sale->payments, self::cents($sale->total));
 
         // ZIMRA takes the shop's local time (stored times are UTC: as they were, receipts went 2 hours early).
         $receiptDate = ShopTime::local($sale->completed_at ?? $sale->created_at)->format('Y-m-d\TH:i:s');
@@ -360,9 +360,9 @@ class FiscalReceiptBuilder
         })->values()->all();
     }
 
-    private function buildReceiptPayments(Collection $payments): array
+    private function buildReceiptPayments(Collection $payments, float $total): array
     {
-        return $payments->map(fn ($payment) => [
+        $rows = $payments->map(fn ($payment) => [
             'moneyTypeCode' => match ($payment->method) {
                 'cash' => 'Cash',
                 'card' => 'Card',
@@ -372,6 +372,17 @@ class FiscalReceiptBuilder
             },
             'paymentAmount' => self::cents($payment->amount),
         ])->values()->all();
+
+        // Parts paid in different currencies are each a fraction of a cent in
+        // USD; rounded one by one they can miss the total by a cent. That
+        // cent goes on the biggest part, so the payments add up to the total.
+        $drift = round($total - array_sum(array_column($rows, 'paymentAmount')), 2);
+        if (count($rows) > 1 && $drift != 0 && abs($drift) <= 0.01 * (count($rows) - 1)) {
+            $biggest = array_keys(array_column($rows, 'paymentAmount'), max(array_column($rows, 'paymentAmount')))[0];
+            $rows[$biggest]['paymentAmount'] = round($rows[$biggest]['paymentAmount'] + $drift, 2);
+        }
+
+        return $rows;
     }
 
     /** Maps each source item's Eloquent id to its tax group's mapping. */

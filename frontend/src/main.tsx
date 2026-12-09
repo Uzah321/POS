@@ -8,6 +8,10 @@ import './index.css'
 import App from './App.tsx'
 import { useCartStore } from './stores/cartStore'
 import { PUBLIC_PAGE } from './lib/publicPage'
+import { applyBranding } from './lib/edition'
+
+// Core's or Nexa's name and icon on the browser tab, as this device last heard (lib/edition.ts).
+applyBranding()
 
 if (PUBLIC_PAGE) {
   // A customer's phone on the rating page: no "Install Core" offer.

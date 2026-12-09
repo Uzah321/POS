@@ -39,6 +39,8 @@ return Application::configure(basePath: dirname(__DIR__))
             'permission' => PermissionMiddleware::class,
             'role_or_permission' => RoleOrPermissionMiddleware::class,
             'license' => \App\Http\Middleware\EnforceLicense::class,
+            // Core-only parts, refused on a Nexa site (App\Support\Edition).
+            'edition' => \App\Http\Middleware\RequireEditionPart::class,
         ]);
     })
     ->withExceptions(function (Exceptions $exceptions): void {

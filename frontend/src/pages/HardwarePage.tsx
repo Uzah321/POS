@@ -28,6 +28,7 @@ import {
 import { simulateCardPayment } from '../lib/hardware/cardMachine';
 import { useCurrencyStore } from '../stores/currencyStore';
 import toast from 'react-hot-toast';
+import { hasPart, productName, type CorePart } from '../lib/edition';
 import {
   type ReceiptSettings,
   FONT_FAMILY_MAP,
@@ -43,17 +44,18 @@ import {
 // ---------------------------------------------------------------------------
 // Tab definitions
 // ---------------------------------------------------------------------------
-const TABS = [
+// part: Core's own (lib/edition.ts) — left off on a Nexa site.
+const TABS: { id: string; label: string; icon: React.ElementType; part?: CorePart }[] = [
   { id: 'printer',   label: 'Receipt Printer',   icon: Printer    },
   { id: 'kitchen',   label: 'Kitchen Printer',   icon: ChefHat    },
   { id: 'scanner',   label: 'Barcode Scanner',   icon: ScanBarcode },
   { id: 'drawer',    label: 'Cash Drawer',       icon: DollarSign  },
-  { id: 'display',   label: 'Customer Display',  icon: Monitor     },
+  { id: 'display',   label: 'Customer Display',  icon: Monitor,    part: 'customer_display' },
   { id: 'scale',     label: 'Weighing Scale',    icon: Scale       },
   { id: 'label',     label: 'Label Printer',     icon: Tag         },
   { id: 'card',      label: 'Card Machine',      icon: CreditCard  },
   { id: 'touch',     label: 'Touchscreen',       icon: Touchpad    },
-  { id: 'kds',       label: 'KDS / Queue',       icon: ChefHat     },
+  { id: 'kds',       label: 'KDS / Queue',       icon: ChefHat,    part: 'kitchen_display' },
 ];
 
 // ---------------------------------------------------------------------------
@@ -511,7 +513,7 @@ export default function HardwarePage() {
   const handleTestDisplay = () => {
     broadcastCart({
       type: 'cart',
-      storeName: 'Core',
+      storeName: productName(),
       currency,
       items: [
         { name: 'Test Item A', qty: 2, price: 10, total: 20 },
@@ -1072,7 +1074,7 @@ export default function HardwarePage() {
             column would eat most of a ~360-400px handheld viewport), a normal
             left column at lg+ */}
         <aside className="w-full lg:w-56 flex-shrink-0 flex lg:block overflow-x-auto lg:overflow-y-auto bg-white border-b lg:border-b-0 lg:border-r border-gray-100 py-2 lg:py-4">
-          {TABS.map(({ id, label, icon: Icon }) => (
+          {TABS.filter((t) => !t.part || hasPart(t.part)).map(({ id, label, icon: Icon }) => (
             <button
               key={id}
               onClick={() => setTab(id)}

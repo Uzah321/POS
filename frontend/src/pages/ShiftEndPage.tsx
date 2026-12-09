@@ -6,11 +6,12 @@ import toast from 'react-hot-toast';
 import { offlineMutate } from '../lib/offlineMutation';
 import { db } from '../lib/db';
 import { useAuthStore } from '../stores/authStore';
+import { routeAllowed } from '../lib/edition';
 import { useCurrencyStore } from '../stores/currencyStore';
 import RowActionsMenu from '../components/ui/RowActionsMenu';
 import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
-import { ArrowLeftRight, Download, Eye, KeyRound, Loader2, LockOpen, Pencil, RotateCcw, Trash2, X } from 'lucide-react';
+import { ArrowLeft, ArrowLeftRight, Banknote, Download, Eye, KeyRound, Loader2, LockOpen, Pencil, RotateCcw, Trash2, X } from 'lucide-react';
 import { ConfirmCountDialog, CurrencyCount, ExchangeList, PaymentsByCurrency } from '../components/cash/CashByCurrency';
 import { frontOfHousePath } from '../lib/landing';
 import {
@@ -46,6 +47,8 @@ interface ShiftSummary {
 
 interface ShiftEndRecord {
   id: number;
+  /** Whose drawer it was. */
+  user_id?: number;
   shift_end: string;
   shift_start: string;
   total_sales: number | string;
@@ -146,7 +149,7 @@ function ManagerPasswordGate({ onOpened }: { onOpened: (opening: CashUpOpening) 
           disabled={!password || open.isPending}
           className="w-full flex items-center justify-center gap-2 bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white font-semibold py-3 rounded-lg text-sm transition-colors"
         >
-          {open.isPending ? <Loader2 size={16} className="animate-spin" /> : <LockOpen size={16} />} Open cash-up
+          {open.isPending ? <Loader2 size={16} className="animate-spin" /> : <LockOpen size={16} />} Start cash-up
         </button>
         {user && <Link to={frontOfHousePath(user)} className="block text-center text-sm text-gray-500 hover:text-gray-700">Back to the till</Link>}
       </div>
@@ -176,13 +179,19 @@ export default function ShiftEndPage() {
   const isCashier = hasRole('cashier');
   const canApprove = hasRole('admin') || hasPermission('approve_cash_ups');
   const isManager = hasRole('admin') || hasRole('manager') || canApprove;
-  const canExchange = hasRole('admin') || hasPermission('convert_currency');
+  // Currency exchange is Core's (lib/edition.ts).
+  const canExchange = (hasRole('admin') || hasPermission('convert_currency')) && routeAllowed('/currency-exchange');
   const baseSymbol = currencies.find((c) => c.code === 'USD')?.symbol ?? '$';
   // A cashier's cash-up is opened by a manager's password; it closes again
   // once submitted, or on leaving the page. A manager's own needs none.
   const needsManager = isCashier && !isManager;
   const [opening, setOpening] = useState<CashUpOpening | null>(null);
   const unlocked = !needsManager || !!opening;
+  // An admin or manager who sells at the till counts their own drawer too,
+  // from Start cash-up above the cash-ups they approve.
+  const canSell = hasRole('admin') || hasPermission('create_sales');
+  const [ownCashUp, setOwnCashUp] = useState(false);
+  const counting = isCashier || ownCashUp;
 
   const [counts, setCounts] = useState<Counts>({});
   const [notes, setNotes] = useState('');
@@ -244,7 +253,7 @@ export default function ShiftEndPage() {
         } as ShiftSummary;
       }
     },
-    enabled: isCashier && unlocked,
+    enabled: counting && unlocked,
     refetchInterval: 30000, // auto-refresh every 30s
   });
 
@@ -265,6 +274,9 @@ export default function ShiftEndPage() {
   const history: ShiftEndRecord[] = Array.isArray(historyData)
     ? historyData
     : (historyData as { data?: ShiftEndRecord[] })?.data ?? [];
+
+  // A manager's list holds every cashier's cash-ups; "My Previous Shifts" is only their own.
+  const myHistory = history.filter((s) => s.user_id == null || s.user_id === user?.id);
 
   const refreshHistory = () => qc.invalidateQueries({ queryKey: ['shift-history'] });
 
@@ -445,7 +457,7 @@ export default function ShiftEndPage() {
   ];
 
   // --- Success screen ---
-  if (isCashier && submitted) {
+  if (counting && submitted) {
     return (
       <div className="w-full sm:p-6 max-w-lg mx-auto mt-20 text-center">
         <div className="w-16 h-16 bg-green-100 rounded-full flex items-center justify-center mx-auto mb-4">
@@ -455,12 +467,21 @@ export default function ShiftEndPage() {
         </div>
         <h2 className="text-xl font-bold text-gray-900 mb-2">Shift Closed!</h2>
         <p className="text-gray-500 text-sm mb-6">Your shift has been submitted and is awaiting manager approval.</p>
-        <button
-          onClick={() => { setSubmitted(false); if (unlocked) refetchSummary(); }}
-          className="bg-blue-600 hover:bg-blue-700 text-white text-sm font-medium px-6 py-2 rounded-lg"
-        >
-          Start New Shift
-        </button>
+        {isCashier ? (
+          <button
+            onClick={() => { setSubmitted(false); if (unlocked) refetchSummary(); }}
+            className="bg-blue-600 hover:bg-blue-700 text-white text-sm font-medium px-6 py-2 rounded-lg"
+          >
+            Start New Shift
+          </button>
+        ) : (
+          <button
+            onClick={() => { setSubmitted(false); setOwnCashUp(false); }}
+            className="bg-blue-600 hover:bg-blue-700 text-white text-sm font-medium px-6 py-2 rounded-lg"
+          >
+            Back to the cash-ups
+          </button>
+        )}
         {user && <Link to={frontOfHousePath(user)} className="mt-4 block text-sm text-gray-500 hover:text-gray-700">Back to the till</Link>}
       </div>
     );
@@ -479,18 +500,29 @@ export default function ShiftEndPage() {
         <div>
           <h1 className="text-2xl font-bold text-gray-900">Shift End</h1>
           <p className="text-gray-500 text-sm mt-0.5">
-            {isCashier
+            {counting
               ? `Close your shift and count your cash, currency by currency — ${user?.name ?? ''}${opening ? ` · opened by ${opening.manager}` : ''}`
               : 'Manage and approve cashier shift closures'}
           </p>
         </div>
-        <div className="flex items-center gap-3">
+        <div className="flex flex-wrap items-center gap-3">
           {canExchange && (
             <Link to="/currency-exchange" className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-gray-700 bg-white hover:bg-gray-50 rounded-md border border-gray-200">
               <ArrowLeftRight size={13} /> Exchange currency
             </Link>
           )}
-          {isCashier && summary && (
+          {!isCashier && canSell && (
+            ownCashUp ? (
+              <button type="button" onClick={() => setOwnCashUp(false)} className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-gray-700 bg-gray-100 hover:bg-gray-200 rounded-md">
+                <ArrowLeft size={13} /> Back to the cash-ups
+              </button>
+            ) : (
+              <button type="button" onClick={() => setOwnCashUp(true)} className="flex items-center gap-2 px-4 py-2 text-sm font-semibold text-white bg-blue-600 hover:bg-blue-700 rounded-md shadow-sm">
+                <Banknote size={16} /> Start cash-up
+              </button>
+            )
+          )}
+          {counting && summary && (
             <>
               <button
                 onClick={downloadCashupPdf}
@@ -505,8 +537,8 @@ export default function ShiftEndPage() {
         </div>
       </div>
 
-      {/* --- CASHIER VIEW --- */}
-      {isCashier && (
+      {/* --- CASHIER VIEW (also an admin's or manager's own drawer) --- */}
+      {counting && (
         <>
           {/* Top stat cards */}
           <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
@@ -660,7 +692,7 @@ export default function ShiftEndPage() {
           </div>
 
           {/* Cashier's own past shifts */}
-          {history.length > 0 && (
+          {myHistory.length > 0 && (
             <div className="bg-white rounded-md border border-gray-200 overflow-hidden">
               <div className="px-5 py-3 border-b border-gray-100 font-semibold text-gray-700 text-sm">My Previous Shifts</div>
               <div className="overflow-x-auto">
@@ -678,7 +710,7 @@ export default function ShiftEndPage() {
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-gray-100">
-                    {history.map((s) => (
+                    {myHistory.map((s) => (
                       <tr key={s.id} className="hover:bg-gray-50">
                         <td className="px-4 py-2.5 text-gray-700">{new Date(s.shift_end).toLocaleString([], { dateStyle: 'short', timeStyle: 'short' })}</td>
                         <td className="px-4 py-2.5 text-right">{format(Number(s.total_sales))}</td>
@@ -699,7 +731,7 @@ export default function ShiftEndPage() {
       )}
 
       {/* --- MANAGER VIEW --- */}
-      {isManager && (
+      {isManager && !ownCashUp && (
         <div className="bg-white rounded-md border border-gray-200 overflow-hidden">
           <div className="px-6 py-4 border-b border-gray-100 flex items-center justify-between">
             <h2 className="font-semibold text-gray-800">All Shift End Records</h2>

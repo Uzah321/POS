@@ -78,6 +78,13 @@ function randomTicketNum(): string {
   return `#${Math.floor(Math.random() * 9000) + 1000}`;
 }
 
+/** One part of a split payment on the Advanced POS: how it's paid, in which currency (the till's when unset), and the amount as typed in it. */
+export interface CartSplitPayment {
+  method: string;
+  amount: string;
+  code?: string;
+}
+
 interface CartState {
   items: CartItem[];
   customerId: number | null;
@@ -106,7 +113,7 @@ interface CartState {
   paymentMethod: string;
   cashTendered: string;
   isSplitPayment: boolean;
-  splitPayments: Array<{ method: string; amount: string }>;
+  splitPayments: CartSplitPayment[];
   addItem: (item: Omit<CartItem, 'line_id' | 'quantity' | 'discount'>, quantity?: number) => CartItem;
   updateQty: (line_id: string, qty: number) => void;
   updateDiscount: (line_id: string, discount: number) => void;
@@ -123,7 +130,7 @@ interface CartState {
   setPaymentMethod: (m: string) => void;
   setCashTendered: (v: string) => void;
   setIsSplitPayment: (v: boolean) => void;
-  setSplitPayments: (v: Array<{ method: string; amount: string }> | ((prev: Array<{ method: string; amount: string }>) => Array<{ method: string; amount: string }>)) => void;
+  setSplitPayments: (v: CartSplitPayment[] | ((prev: CartSplitPayment[]) => CartSplitPayment[])) => void;
   clearCart: () => void;
   newTicket: () => void;
   holdCurrentCart: (label?: string) => string;

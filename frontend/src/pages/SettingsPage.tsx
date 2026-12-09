@@ -20,6 +20,7 @@ import PageTabs from '../components/PageTabs';
 import { rememberTab, tabFromHash } from '../lib/pageTabs';
 import { RECEIPT_OPTIONS } from '../lib/receiptOptions';
 import { useAuthStore } from '../stores/authStore';
+import { NEXA_SETTINGS_SECTIONS, productName, useEdition } from '../lib/edition';
 import { useCurrencyStore } from '../stores/currencyStore';
 import { companyLogo, logoFileToDataUrl } from '../lib/companyLogo';
 import {
@@ -365,7 +366,11 @@ export default function SettingsPage() {
 
   // One tab at a time. Changes on every tab are kept until Save Changes,
   // which saves them all; a dot marks each tab that has some.
-  const [tab, setTab] = useState<SettingsTab>(() => tabFromHash(SETTINGS_TABS) ?? 'business');
+  const [chosenTab, setTab] = useState<SettingsTab>(() => tabFromHash(SETTINGS_TABS) ?? 'business');
+  // Nexa has five of the sections (lib/edition.ts); a link to one of Core's opens Business.
+  const edition = useEdition();
+  const sectionShown = (key: string) => edition === 'core' || NEXA_SETTINGS_SECTIONS.includes(key);
+  const tab: SettingsTab = sectionShown(chosenTab) ? chosenTab : 'business';
   // A link to one of the tabs (/settings#receipts) followed while the page is open.
   // (A hash-only change keeps the location's key, so both are watched.)
   const location = useLocation();
@@ -534,7 +539,7 @@ export default function SettingsPage() {
           { key: 'loyalty', label: 'Loyalty', icon: Gift },
           { key: 'whatsapp', label: 'WhatsApp', icon: MessageCircle },
           { key: 'email', label: 'Email', icon: Mail },
-        ].map((t) => ({ ...t, key: t.key as SettingsTab, unsaved: unsavedTabs.has(t.key as SettingsTab) }))}
+        ].filter((t) => sectionShown(t.key)).map((t) => ({ ...t, key: t.key as SettingsTab, unsaved: unsavedTabs.has(t.key as SettingsTab) }))}
       />
 
       {tab === 'business' && (
@@ -543,7 +548,7 @@ export default function SettingsPage() {
           <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-x-6 gap-y-4 items-start">
             <div className="sm:col-span-2">
               <label className="block text-sm font-semibold text-gray-700 mb-1.5">Business Name</label>
-              <input value={values.company_name ?? ''} onChange={set('company_name')} placeholder="Core" className={field} />
+              <input value={values.company_name ?? ''} onChange={set('company_name')} placeholder={productName(edition)} className={field} />
             </div>
             <div className="sm:col-span-2 xl:row-span-2">
               <CompanyLogoField value={values.company_logo} onChange={(logo) => edit({ company_logo: logo })} />

@@ -8,6 +8,7 @@ import RequirePermission from './components/auth/PermissionRoute';
 import ShopGuard from './components/auth/ShopGuard';
 import AppLayout from './layouts/AppLayout';
 import ErrorBoundary from './components/ErrorBoundary';
+import EditionGate from './components/EditionGate';
 
 // Every page is loaded on demand instead of bundled into one ~2.8MB chunk
 // every user downloaded up front (including jsPDF/xlsx/recharts, which most
@@ -102,6 +103,8 @@ export default function App() {
       <ErrorBoundary>
       <BrowserRouter>
         <Suspense fallback={<RouteFallback />}>
+        {/* Nexa sites: Core-only screens say so (lib/edition.ts) */}
+        <EditionGate>
         <Routes>
           <Route element={<GuestRoute />}>
             <Route path="/login" element={<LoginPage />} />
@@ -169,6 +172,7 @@ export default function App() {
             </Route>
           </Route>
         </Routes>
+        </EditionGate>
         </Suspense>
       </BrowserRouter>
       </ErrorBoundary>

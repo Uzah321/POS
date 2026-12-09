@@ -30,6 +30,7 @@ import { ADVANCED_POS } from '../lib/landing';
 import toast from 'react-hot-toast';
 import BrandLogo from '../components/BrandLogo';
 import { loyaltyEnabled } from '../lib/loyalty';
+import { productName, routeAllowed, setEdition, useEdition } from '../lib/edition';
 
 // strict: shown only with the permission itself — being an admin doesn't stand in for it (the restaurant till).
 type NavItem = { to: string; label: string; icon: React.ElementType; perm: string; external?: boolean; strict?: boolean };
@@ -45,6 +46,8 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
   const { user, clearAuth, hasPermission, hasRole } = useAuthStore();
   const { isServerUp } = useServerHealth();
   const isCashier = hasRole('cashier');
+  // Core or Nexa: Nexa's menu leaves Core's own screens out (lib/edition.ts).
+  const edition = useEdition();
   const cart = useCartStore();
   // Mounted here (not per-page) so the offline mutation queue keeps replaying
   // and the products/customers/users/suppliers/branches cache stays warm no
@@ -54,7 +57,11 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
 
   const { data: settings } = useQuery({
     queryKey: ['settings'],
-    queryFn: () => settingsApi.get().then(r => r.data?.data || {}),
+    queryFn: () => settingsApi.get().then(r => {
+      const data = r.data?.data || {};
+      if (data.edition) setEdition(data.edition);
+      return data;
+    }),
   });
 
   // After a factory reset (system:factory-reset on the server), this device's
@@ -396,7 +403,7 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
           <BrandLogo size={36} />
         </div>
         <div>
-          <span className="font-bold text-white text-base leading-tight block">Core</span>
+          <span className="font-bold text-white text-base leading-tight block">{productName(edition)}</span>
           <span className="text-xs text-slate-400 truncate block">{user?.branch?.name ?? 'Main Branch'}</span>
         </div>
       </div>
@@ -406,6 +413,7 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
         {/* Top flat items */}
         {topItems
           .filter(item => {
+            if (!routeAllowed(item.to, edition)) return false;
             if (item.strict) return hasPermission(item.perm);
             if (isCashier) return ['/cashier', '/pos', '/tables', '/ecocash', '/shift-end'].includes(item.to);
             return hasPermission(item.perm) || user?.roles?.includes('admin');
@@ -416,7 +424,7 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
         {!isCashier && (
           <div className="pt-2 space-y-1">
             {navGroups.map(group => {
-              const visibleItems = group.items.filter(i => canSee(i.perm));
+              const visibleItems = group.items.filter(i => canSee(i.perm) && routeAllowed(i.to, edition));
               if (visibleItems.length === 0) return null;
 
               const isOpen = openGroups.has(group.id);
@@ -499,7 +507,7 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
             <div className="max-[359px]:hidden flex items-center gap-2.5 flex-shrink-0 sm:pr-2 lg:pr-4 lg:border-r border-white/10 h-10">
               <BrandLogo size={34} />
               <div className="leading-tight hidden sm:block">
-                <p className="font-bold text-[17px]">Core POS</p>
+                <p className="font-bold text-[17px]">{productName(edition)} POS</p>
                 <p className="text-[10px] text-blue-200/80">Simple. Smart. Sales.</p>
               </div>
             </div>
@@ -600,7 +608,7 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
             <div className="max-[359px]:hidden flex items-center gap-2.5 flex-shrink-0 sm:pr-2 lg:pr-4 lg:border-r border-white/10 h-10">
               <BrandLogo size={32} />
               <div className="leading-tight hidden sm:block">
-                <p className="font-bold text-[16px]">Core POS</p>
+                <p className="font-bold text-[16px]">{productName(edition)} POS</p>
                 <p className="text-[10px] text-blue-200/80">Simple. Smart. Sales.</p>
               </div>
             </div>

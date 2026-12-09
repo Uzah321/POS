@@ -13,6 +13,7 @@
  * fires the event (it usually does so once, soon after the page loads).
  */
 import { useEffect, useState } from 'react';
+import { productFullName } from './edition';
 
 interface BeforeInstallPromptEvent extends Event {
   prompt: () => Promise<void>;
@@ -65,10 +66,12 @@ export function detectPlatform(): DevicePlatform {
 
 /** The shortcut file a computer can save to its desktop, if it uses one. */
 export function shortcutFileFor(platform: DevicePlatform): { href: string; name: string } | null {
+  // "Core POS" or "Nexa POS" (lib/edition.ts) — the server names the file the same way.
+  const name = productFullName();
   switch (platform) {
-    case 'windows': return { href: '/api/download/core-shortcut.url', name: 'Core POS.url' };
-    case 'mac':     return { href: '/api/download/core-shortcut.webloc', name: 'Core POS.webloc' };
-    case 'linux':   return { href: '/api/download/core-shortcut.desktop', name: 'Core POS.desktop' };
+    case 'windows': return { href: '/api/download/core-shortcut.url', name: `${name}.url` };
+    case 'mac':     return { href: '/api/download/core-shortcut.webloc', name: `${name}.webloc` };
+    case 'linux':   return { href: '/api/download/core-shortcut.desktop', name: `${name}.desktop` };
     default:        return null;
   }
 }

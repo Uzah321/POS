@@ -6,7 +6,7 @@ import type { ScaleDevice } from '../lib/hardware/scale';
 import { useKitchenStations } from '../hooks/useKitchenStations';
 import { db, type LocalProduct } from '../lib/db';
 import { useCurrencyStore } from '../stores/currencyStore';
-import { Plus, Search, Edit, Package, X, Loader2, AlertTriangle, Tag, FileSpreadsheet, RefreshCw, WifiOff, Trash2, Layers, BookOpen, Ruler, Image as ImageIcon, ChefHat, PackagePlus, PackageMinus, History } from 'lucide-react';
+import { Plus, Search, Edit, Package, X, Loader2, AlertTriangle, Tag, FileSpreadsheet, WifiOff, Trash2, Layers, BookOpen, Ruler, Image as ImageIcon, ChefHat, PackagePlus, PackageMinus, History, WandSparkles } from 'lucide-react';
 import Pagination from '../components/ui/Pagination';
 import RowActionsMenu from '../components/ui/RowActionsMenu';
 import { useForm } from 'react-hook-form';
@@ -18,23 +18,47 @@ import { useOfflineStore } from '../stores/offlineStore';
 import { useAuthStore } from '../stores/authStore';
 import { offlineMutate } from '../lib/offlineMutation';
 import { SUPERMARKET_ENABLED } from '../lib/shops';
+import { hasPart } from '../lib/edition';
 
 function makeMutId() {
   return `mut-${Date.now()}-${Math.random().toString(36).slice(2)}`;
 }
 
-function generateSku(): string {
+/**
+ * A SKU like "COL-482913": the first three letters of the product's name
+ * (random ones while it has none yet), then six digits.
+ */
+function generateSku(name?: string): string {
   const letters = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
-  const prefix = Array.from({ length: 3 }, () => letters[Math.floor(Math.random() * letters.length)]).join('');
+  const fromName = (name ?? '').toUpperCase().replace(/[^A-Z]/g, '').slice(0, 3);
+  const prefix = fromName.length === 3
+    ? fromName
+    : Array.from({ length: 3 }, () => letters[Math.floor(Math.random() * letters.length)]).join('');
   const digits = Math.floor(100000 + Math.random() * 900000);
   return `${prefix}-${digits}`;
 }
 
+/**
+ * A valid EAN-13 for a product without one. Never starting 0 (a scanner set
+ * to read UPC-A drops a leading 0, and the code wouldn't match) or 2 (scale
+ * labels start 2: the till would read it as a weight or price label).
+ */
 function generateBarcode(): string {
-  const digits = Array.from({ length: 12 }, () => Math.floor(Math.random() * 10));
+  const first = [1, 3, 4, 5, 6, 7, 8, 9][Math.floor(Math.random() * 8)];
+  const digits = [first, ...Array.from({ length: 11 }, () => Math.floor(Math.random() * 10))];
   const checksum = digits.reduce((sum, d, i) => sum + d * (i % 2 === 0 ? 1 : 3), 0);
   const check = (10 - (checksum % 10)) % 10;
   return [...digits, check].join('');
+}
+
+/** Fills a SKU or barcode in for the product (ProductModal). */
+function GenerateCodeButton({ what, onClick }: { what: string; onClick: () => void }) {
+  return (
+    <button type="button" onClick={onClick} title={`Generate a ${what}`} aria-label={`Generate a ${what}`}
+      className="mt-1 flex-shrink-0 flex items-center gap-1 px-2.5 py-2 rounded-md bg-blue-50 hover:bg-blue-100 text-blue-700 text-xs font-semibold transition-colors">
+      <WandSparkles size={13} /> Generate
+    </button>
+  );
 }
 
 /** Pulls a human-readable message out of a Laravel validation (422) error, or falls back to the generic message. */
@@ -56,7 +80,9 @@ const optionalText = z.preprocess((value) => (value === null ? undefined : value
 
 const schema = z.object({
   name: z.string().min(1),
-  sku: z.string().min(1),
+  // Optional, as on the server: products imported without one (Abroad's kiosk
+  // list) must still save when only their name or price is changed.
+  sku: optionalText,
   barcode: optionalText,
   plu_code: optionalText,
   hs_code: z.preprocess((value) => (value === null ? undefined : value), z.union([z.literal(''), z.string().regex(/^\d{4,8}$/, 'An HS code is 4 to 8 digits')]).optional()),
@@ -305,6 +331,8 @@ function ProductModal({ product, onClose }: { product?: any; onClose: () => void
   // The stations usually arrive after the form opens — select the product's own once its option is there.
   useEffect(() => { if (stations) setValue('kitchen_station_id', getValues('kitchen_station_id')); }, [stations, setValue, getValues]);
   const watchedColor = watch('color');
+  const watchedSku = watch('sku');
+  const watchedBarcode = watch('barcode');
   const watchedImage = watch('image');
   const watchedMadeToOrder = watch('made_to_order');
   const watchedIsTaxable = watch('is_taxable');
@@ -452,25 +480,21 @@ function ProductModal({ product, onClose }: { product?: any; onClose: () => void
             </div>
             <div>
               <label className="text-sm font-semibold text-gray-700">SKU</label>
+              {/* Generate: always on a new product; on a saved one only while it has none, so a code
+                  already on printed labels or a scale isn't replaced by a slip (clear it first to change it). */}
               <div className="flex items-center gap-1.5">
-                <input {...register('sku')} className={field} />
-                {!product && (
-                  <button type="button" onClick={() => setValue('sku', generateSku())}
-                    className="mt-1 p-2.5 border border-gray-200 rounded-md bg-gray-50 hover:bg-gray-100 text-gray-400 hover:text-blue-600 transition-colors flex-shrink-0" title="Regenerate SKU">
-                    <RefreshCw size={14} />
-                  </button>
+                <input {...register('sku')} className={field} placeholder={product ? 'None yet' : undefined} />
+                {(!product || !watchedSku) && (
+                  <GenerateCodeButton what="SKU" onClick={() => setValue('sku', generateSku(getValues('name')), { shouldDirty: true })} />
                 )}
               </div>
             </div>
             <div>
               <label className="text-sm font-semibold text-gray-700">Barcode</label>
               <div className="flex items-center gap-1.5">
-                <input {...register('barcode')} className={field} />
-                {!product && (
-                  <button type="button" onClick={() => setValue('barcode', generateBarcode())}
-                    className="mt-1 p-2.5 border border-gray-200 rounded-md bg-gray-50 hover:bg-gray-100 text-gray-400 hover:text-blue-600 transition-colors flex-shrink-0" title="Regenerate barcode">
-                    <RefreshCw size={14} />
-                  </button>
+                <input {...register('barcode')} className={field} placeholder={product ? 'None yet' : undefined} />
+                {(!product || !watchedBarcode) && (
+                  <GenerateCodeButton what="barcode" onClick={() => setValue('barcode', generateBarcode(), { shouldDirty: true })} />
                 )}
               </div>
             </div>
@@ -1454,6 +1478,8 @@ export default function ProductsPage() {
                               label: 'Recipe',
                               icon: <BookOpen size={14} />,
                               onClick: () => navigate(`/stock-production?tab=recipes&product=${p.id}`),
+                              // Recipes are Core's (Stock Production); not on a Nexa site.
+                              hidden: !hasPart('ingredients'),
                             },
                           ]}
                         />

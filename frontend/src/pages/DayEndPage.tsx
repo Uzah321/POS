@@ -1,4 +1,5 @@
 ﻿import { useEffect, useMemo, useState } from 'react';
+import { productFullName } from '../lib/edition';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useForm } from 'react-hook-form';
 import api from '../lib/axios';
@@ -348,7 +349,7 @@ export default function DayEndPage() {
     queryFn: () => settingsApi.get().then((r) => r.data?.data || {}),
     staleTime: 5 * 60 * 1000,
   });
-  const companyName: string = storeSettings?.company_name || 'Core POS';
+  const companyName: string = storeSettings?.company_name || productFullName();
 
   const { data: historyData } = useQuery({
     queryKey: ['eod-history', branchId],

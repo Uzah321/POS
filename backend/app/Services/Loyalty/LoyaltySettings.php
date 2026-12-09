@@ -124,7 +124,8 @@ final class LoyaltySettings
 
     // ── The rules ────────────────────────────────────────────────────────
 
-    public function enabled(): bool { return $this->bool('loyalty_enabled'); }
+    /** Switched on in Settings > Loyalty, on a site that has it (Core — see Edition). */
+    public function enabled(): bool { return $this->bool('loyalty_enabled') && \App\Support\Edition::allows('loyalty'); }
     public function programmeName(): string { return trim($this->values['loyalty_programme_name']) ?: 'Rewards'; }
     public function earnMethod(): string { return $this->values['loyalty_earn_method'] === 'percentage' ? 'percentage' : 'spend'; }
     public function spendThreshold(): float { return $this->number('loyalty_spend_threshold'); }

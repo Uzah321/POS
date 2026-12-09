@@ -2,17 +2,18 @@ import { useEffect, useState } from 'react';
 import { Download, MonitorDown, Share, MoreVertical, Smartphone, X } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { detectPlatform, shortcutFileFor, useInstallApp, type DevicePlatform } from '../lib/installApp';
+import { productName, useEdition } from '../lib/edition';
 
-// After downloading, where the file is and what to do with it.
-const AFTER_DOWNLOAD: Partial<Record<DevicePlatform, string>> = {
-  windows: 'Open your Downloads folder and drag "Core POS" onto the Desktop (or right-click it → Pin to Start). Double-click it to open Core.',
-  mac: 'Open your Downloads folder and drag "Core POS" onto the Desktop or into the Dock. Double-click it to open Core.',
-  linux: 'Move "Core POS" from Downloads onto the Desktop, then right-click it and choose Allow Launching.',
-};
+// After downloading, where the file is and what to do with it. name: Core or Nexa (lib/edition.ts).
+const afterDownload = (name: string): Partial<Record<DevicePlatform, string>> => ({
+  windows: `Open your Downloads folder and drag "${name} POS" onto the Desktop (or right-click it → Pin to Start). Double-click it to open ${name}.`,
+  mac: `Open your Downloads folder and drag "${name} POS" onto the Desktop or into the Dock. Double-click it to open ${name}.`,
+  linux: `Move "${name} POS" from Downloads onto the Desktop, then right-click it and choose Allow Launching.`,
+});
 
 // Phones, tablets and Chromebooks keep their app icons on the home screen,
 // added from the browser's own menu.
-const MENU_STEPS: Partial<Record<DevicePlatform, React.ReactNode[]>> = {
+const menuSteps = (name: string): Partial<Record<DevicePlatform, React.ReactNode[]>> => ({
   ios: [
     <>Open this page in <strong>Safari</strong>.</>,
     <>Tap <strong>Share</strong> <Share size={14} className="inline -mt-0.5" /> at the bottom (on iPad, top right).</>,
@@ -21,7 +22,7 @@ const MENU_STEPS: Partial<Record<DevicePlatform, React.ReactNode[]>> = {
   android: [
     <>Tap the browser menu <MoreVertical size={14} className="inline -mt-0.5" /> (top right in Chrome).</>,
     <>Tap <strong>Add to Home screen</strong> or <strong>Install app</strong>.</>,
-    <>Tap <strong>Add</strong> / <strong>Install</strong>. Core is now on your home screen.</>,
+    <>Tap <strong>Add</strong> / <strong>Install</strong>. {name} is now on your home screen.</>,
   ],
   chromeos: [
     <>Open the Chrome menu <MoreVertical size={14} className="inline -mt-0.5" /> (top right).</>,
@@ -31,7 +32,7 @@ const MENU_STEPS: Partial<Record<DevicePlatform, React.ReactNode[]>> = {
     <>Open your browser's menu.</>,
     <>Choose <strong>Install app</strong>, <strong>Add to Home screen</strong> or <strong>Create shortcut</strong>.</>,
   ],
-};
+});
 
 // The Android app (mobile/, Flutter): made for handheld tills — its own screens
 // instead of the browser's, and receipts straight to a built-in printer.
@@ -67,8 +68,9 @@ export default function AddToDevice({ variant }: { variant: 'login' | 'sidebar' 
   const deviceAndroid = androidVersion();
   const { canInstall, alreadyApp, install } = useInstallApp();
   const platform = detectPlatform();
+  const name = productName(useEdition());
   const file = shortcutFileFor(platform);
-  const steps = MENU_STEPS[platform];
+  const steps = menuSteps(name)[platform];
 
   useEffect(() => {
     if (!open) return;
@@ -82,20 +84,20 @@ export default function AddToDevice({ variant }: { variant: 'login' | 'sidebar' 
   const onInstall = async () => {
     if (await install()) {
       setOpen(false);
-      toast.success('Core is installed — open it from your desktop or home screen.');
+      toast.success(`${name} is installed — open it from your desktop or home screen.`);
     }
   };
 
   const trigger = variant === 'login' ? (
     <button type="button" onClick={() => setOpen(true)}
       className="mx-auto mt-6 flex items-center gap-1.5 text-xs text-slate-500 hover:text-blue-600">
-      <MonitorDown size={14} /> Add Core to this device
+      <MonitorDown size={14} /> Add {name} to this device
     </button>
   ) : (
     <button type="button" onClick={() => setOpen(true)}
       className="mb-2 w-full flex items-center gap-3 rounded-xl px-3 py-2 text-sm font-medium text-slate-300 hover:bg-white/10 hover:text-white">
       <MonitorDown size={18} className="flex-shrink-0" />
-      <span className="truncate">Add Core to this device</span>
+      <span className="truncate">Add {name} to this device</span>
     </button>
   );
 
@@ -109,7 +111,7 @@ export default function AddToDevice({ variant }: { variant: 'login' | 'sidebar' 
             onClick={(e) => e.stopPropagation()}>
             <div className="flex items-center justify-between px-5 py-4 border-b">
               <h2 id="add-to-device-title" className="text-lg font-bold text-gray-900 flex items-center gap-2">
-                <MonitorDown size={18} /> Add Core to this device
+                <MonitorDown size={18} /> Add {name} to this device
               </h2>
               <button type="button" onClick={() => setOpen(false)} className="text-gray-400 hover:text-gray-600" aria-label="Close">
                 <X size={18} />
@@ -121,7 +123,7 @@ export default function AddToDevice({ variant }: { variant: 'login' | 'sidebar' 
                 <section className="space-y-2">
                   {deviceAndroid && parseFloat(deviceAndroid) < ANDROID_APP_MIN ? (
                     <p className="text-xs text-amber-800 bg-amber-50 rounded-lg p-3">
-                      This device runs Android {deviceAndroid}. The Core Android app needs Android {ANDROID_APP_MIN}.0 or newer, so use Core in the browser here instead.
+                      This device runs Android {deviceAndroid}. The Core Android app needs Android {ANDROID_APP_MIN}.0 or newer, so use {name} in the browser here instead.
                     </p>
                   ) : (
                     <>
@@ -136,7 +138,7 @@ export default function AddToDevice({ variant }: { variant: 'login' | 'sidebar' 
                     </>
                   )}
                   {appDownloaded && <AndroidAppSteps />}
-                  <p className="pt-2 text-xs font-semibold text-gray-500 uppercase tracking-wide">Or use Core in the browser</p>
+                  <p className="pt-2 text-xs font-semibold text-gray-500 uppercase tracking-wide">Or use {name} in the browser</p>
                 </section>
               )}
 
@@ -144,10 +146,10 @@ export default function AddToDevice({ variant }: { variant: 'login' | 'sidebar' 
                 <section className="space-y-2">
                   <button type="button" onClick={onInstall}
                     className="w-full flex items-center justify-center gap-2 bg-blue-600 hover:bg-blue-700 text-white font-semibold py-3 rounded-lg">
-                    <Download size={18} /> Install Core app
+                    <Download size={18} /> Install {name} app
                   </button>
                   <p className="text-xs text-gray-500">
-                    Puts a Core icon on this {platform === 'android' || platform === 'ios' ? 'home screen' : 'computer\'s desktop and Start menu'} that opens Core in its own window.
+                    Puts a {name} icon on this {platform === 'android' || platform === 'ios' ? 'home screen' : 'computer\'s desktop and Start menu'} that opens {name} in its own window.
                   </p>
                 </section>
               )}
@@ -161,7 +163,7 @@ export default function AddToDevice({ variant }: { variant: 'login' | 'sidebar' 
                     }`}>
                     <Download size={18} /> Download desktop shortcut
                   </a>
-                  <p className={`text-xs ${downloaded ? 'text-gray-700' : 'text-gray-500'}`}>{AFTER_DOWNLOAD[platform]}</p>
+                  <p className={`text-xs ${downloaded ? 'text-gray-700' : 'text-gray-500'}`}>{afterDownload(name)[platform]}</p>
                 </section>
               )}
 

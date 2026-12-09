@@ -6,6 +6,7 @@ import { reportsApi } from '../api';
 import axios from 'axios';
 import { db } from '../lib/db';
 import { useAuthStore } from '../stores/authStore';
+import { routeAllowed } from '../lib/edition';
 import SalesTrendChart from '../components/reports/SalesTrendChart';
 import { DollarSign, ShoppingCart, TrendingUp, Clock, ChefHat, CheckCircle, Loader2 } from 'lucide-react';
 import { useCurrencyStore } from '../stores/currencyStore';
@@ -315,10 +316,13 @@ export default function RestaurantDashboard() {
             <span className={`w-2 h-2 rounded-full ${totalActive > 0 ? 'bg-orange-400 animate-pulse' : 'bg-gray-300'}`} />
             Live Kitchen Orders
           </h2>
-          <Link to="/kitchen"
-            className="text-xs text-orange-500 hover:text-orange-600 font-semibold">
-            Open display
-          </Link>
+          {/* The kitchen screen is Core's (lib/edition.ts) */}
+          {routeAllowed('/kitchen') && (
+            <Link to="/kitchen"
+              className="text-xs text-orange-500 hover:text-orange-600 font-semibold">
+              Open display
+            </Link>
+          )}
         </div>
         {kdsOrders.filter((o: any) => o.kds_status !== 'served').length > 0 ? (
           <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">

@@ -2,6 +2,7 @@
 use App\Models\Setting;
 use App\Services\Fiscal\ZimraVatRates;
 use App\Services\Loyalty\LoyaltySettings;
+use App\Support\Edition;
 use App\Support\StoreMailer;
 use App\Support\WhatsApp\WhatsAppCloud;
 use Illuminate\Http\Request;
@@ -46,7 +47,14 @@ class SettingController extends BaseApiController
      * Settings pages before Nov 2026 sent back every key they had loaded, so
      * these would go back to whatever that page had read.
      */
-    private const SYSTEM_KEYS = ['data_reset_at', 'license_key', 'license_state', WhatsAppCloud::VERIFY_TOKEN_KEY];
+    private const SYSTEM_KEYS = ['data_reset_at', 'license_key', 'license_state', WhatsAppCloud::VERIFY_TOKEN_KEY, Edition::SETTING];
+
+    /**
+     * Core-only parts a till switches on from a setting. On a Nexa site they
+     * read as off, whatever was saved — so the tills, receipts and the Android
+     * app leave them out — and come back as saved if the site moves to Core.
+     */
+    private const OFF_IN_NEXA = ['loyalty_enabled', 'feedback_enabled'];
 
     /** Saved but never sent back to a browser — only whether there is one, as `<key>_set`. */
     private const WRITE_ONLY = [...StoreMailer::WRITE_ONLY, ...WhatsAppCloud::WRITE_ONLY];
@@ -62,6 +70,13 @@ class SettingController extends BaseApiController
         if (! $request->user()?->can('manage_settings')) {
             $settings = $settings->filter(fn($v, $key) => in_array($key, self::PUBLIC_KEYS, true)
                 || \Illuminate\Support\Str::startsWith($key, self::PUBLIC_PREFIXES));
+        }
+        // Which version this site runs (Core or Nexa): what the app shows and leaves out.
+        $settings[Edition::SETTING] = Edition::current();
+        if (Edition::isNexa()) {
+            foreach (self::OFF_IN_NEXA as $key) {
+                $settings[$key] = 'false';
+            }
         }
         return $this->success($settings);
     }

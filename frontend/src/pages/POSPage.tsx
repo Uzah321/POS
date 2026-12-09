@@ -1712,7 +1712,8 @@ export default function POSPage() {
               <p className="text-[12px] font-semibold text-white/70 truncate">
                 {cart.items.length} {cart.items.length === 1 ? 'line' : 'lines'}
                 {cart.orderNumber != null ? ` · Order #${cart.orderNumber}` : ''}
-                {cart.tableId ? ` · Table ${cart.tableNumber}` : ''}
+                {/* Tables are usually named "Table 4" already — no "Table Table 4" */}
+                {cart.tableId ? ` · ${/^table\b/i.test(cart.tableNumber.trim()) ? cart.tableNumber : `Table ${cart.tableNumber}`}` : ''}
               </p>
             </div>
           </div>

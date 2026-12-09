@@ -381,7 +381,9 @@ class SaleController extends BaseApiController
 
     public function show(Sale $sale): \Illuminate\Http\JsonResponse
     {
-        return $this->success($sale->load('items.product', 'items.variant', 'payments', 'customer', 'cashier', 'branch', 'refunds'));
+        // table and waiter: a table's tab picked up again on the till (POSPage, ?sale_id=) shows them
+        // by name and prints the table on the next kitchen ticket.
+        return $this->success($sale->load('items.product', 'items.variant', 'payments', 'customer', 'cashier', 'branch', 'refunds', 'table', 'waiter'));
     }
 
     public function cancel(Request $request, Sale $sale): \Illuminate\Http\JsonResponse

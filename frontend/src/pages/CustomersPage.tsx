@@ -458,7 +458,7 @@ export default function CustomersPage() {
   });
 
   const customers = data?.data || [];
-  const meta = data?.meta;
+  const meta = data?.meta ?? data; // the server sends the paging beside the rows
 
   return (
     <div className="space-y-6">

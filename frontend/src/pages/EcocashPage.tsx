@@ -206,7 +206,7 @@ export default function EcocashPage() {
   };
 
   const txs = data?.data || [];
-  const meta = data?.meta;
+  const meta = data?.meta ?? data; // the server sends the paging beside the rows
   const summary = summaryData;
 
   return (

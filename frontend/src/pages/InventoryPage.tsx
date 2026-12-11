@@ -50,7 +50,7 @@ export default function InventoryPage() {
   const defaultWarehouseId: number = (warehousesData as any[])?.[0]?.id ?? 1;
 
   const stocks = data?.data || [];
-  const meta = data?.meta;
+  const meta = data?.meta ?? data; // the server sends the paging beside the rows
 
   return (
     <div className="space-y-6">

@@ -17,7 +17,7 @@ export default function RefundsPage() {
   });
 
   const refunds: any[] = data?.data ?? [];
-  const meta = data?.meta;
+  const meta = data?.meta ?? data; // the server sends the paging beside the rows
 
   const { data: detail } = useQuery({
     queryKey: ['refund', selected?.id],

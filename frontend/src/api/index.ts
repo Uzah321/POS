@@ -124,6 +124,7 @@ export const purchaseOrdersApi = {
   get: (id: number) => api.get(`/purchase-orders/${id}`),
   create: (data: object) => api.post('/purchase-orders', data),
   approve: (id: number) => api.post(`/purchase-orders/${id}/approve`),
+  delete: (id: number) => api.delete(`/purchase-orders/${id}`),
   receive: (id: number, data: object) => api.post(`/purchase-orders/${id}/receive`, data),
 };
 

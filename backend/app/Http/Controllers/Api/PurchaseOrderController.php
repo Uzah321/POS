@@ -15,6 +15,13 @@ class PurchaseOrderController extends BaseApiController
     public function index(Request $request): \Illuminate\Http\JsonResponse
     {
         $query = PurchaseOrder::with('supplier', 'branch', 'creator')->withCount('items')
+            // Its reference, its supplier, or something on it.
+            ->when(trim((string) $request->search) !== '', function ($q) use ($request) {
+                $like = '%' . mb_strtolower(trim((string) $request->search)) . '%';
+                $q->where(fn ($q) => $q->whereRaw('LOWER(reference) LIKE ?', [$like])
+                    ->orWhereHas('supplier', fn ($q) => $q->whereRaw('LOWER(name) LIKE ?', [$like]))
+                    ->orWhereHas('items.product', fn ($q) => $q->whereRaw('LOWER(name) LIKE ?', [$like])));
+            })
             ->when($request->supplier_id, fn($q) => $q->where('supplier_id', $request->supplier_id))
             ->when($request->branch_id, fn($q) => $q->where('branch_id', $request->branch_id))
             ->when($request->status, fn($q) => $q->where('status', $request->status))
@@ -85,6 +92,31 @@ class PurchaseOrderController extends BaseApiController
     public function show(PurchaseOrder $purchaseOrder): \Illuminate\Http\JsonResponse
     {
         return $this->success($purchaseOrder->load('items.product', 'items.variant', 'supplier', 'branch', 'creator', 'approver', 'goodsReceipts.items', 'goodsReceipts.receiver'));
+    }
+
+    /**
+     * Deletes an order nothing has come in on yet, with its lines; the
+     * activity log keeps what it was. One with goods received stays: its
+     * stock is on the shelf and in the reports.
+     */
+    public function destroy(Request $request, PurchaseOrder $purchaseOrder): \Illuminate\Http\JsonResponse
+    {
+        $user = $request->user();
+        if (! $user->hasRole('admin') && (int) $purchaseOrder->branch_id !== (int) $user->branch_id) {
+            return $this->error('That purchase order belongs to another branch.', 403);
+        }
+
+        return DB::transaction(function () use ($purchaseOrder) {
+            // Locked, so goods can't be received on it meanwhile.
+            $po = PurchaseOrder::lockForUpdate()->findOrFail($purchaseOrder->id);
+            if (in_array($po->status, ['received', 'partially_received'], true) || $po->goodsReceipts()->exists()) {
+                return $this->error("{$po->reference} can't be deleted: goods have been received on it, so it's part of your stock records.", 422);
+            }
+
+            $po->delete();
+
+            return $this->success(null, 'Purchase order deleted');
+        });
     }
 
     public function approve(Request $request, PurchaseOrder $purchaseOrder): \Illuminate\Http\JsonResponse

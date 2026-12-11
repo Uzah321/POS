@@ -509,7 +509,7 @@ export default function UsersPage() {
   });
 
   const users: any[] = data?.data || [];
-  const meta = data?.meta;
+  const meta = data?.meta ?? data; // the server sends the paging beside the rows
   const branches: any[] = Array.isArray(branchesData) ? branchesData : [];
   const departments: any[] = Array.isArray(departmentsData) ? departmentsData : [];
   const activeCount = users.filter(u => u.is_active).length;
@@ -521,7 +521,9 @@ export default function UsersPage() {
         <div>
           <h1 className="text-2xl font-bold text-gray-900">Staff</h1>
           <p className="text-gray-400 text-sm mt-0.5">
-            {meta?.total ?? users.length} total · <span className="text-emerald-600 font-medium">{activeCount} active</span>
+            {meta?.total ?? users.length} total
+            {/* Counted from the staff listed, so only when that's all of them. */}
+            {(meta?.last_page ?? 1) <= 1 && <> · <span className="text-emerald-600 font-medium">{activeCount} active</span></>}
             {!isOnline && (
               <span className="ml-2 text-amber-600 inline-flex items-center gap-1">
                 <WifiOff size={11} /> offline mode

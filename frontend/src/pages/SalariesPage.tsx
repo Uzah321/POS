@@ -262,7 +262,7 @@ export default function SalariesPage() {
   };
 
   const salaries = data?.salaries?.data || [];
-  const meta     = data?.salaries?.meta;
+  const meta     = data?.salaries?.meta ?? data?.salaries; // the server sends the paging beside the rows
   const summary  = data?.summary;
 
   return (

@@ -298,7 +298,7 @@ export default function AuditLogPage() {
   const filterTypes: Array<{ value: string; label: string }> = typesData ?? [];
 
   const logs: any[] = data?.data ?? data ?? [];
-  const meta = data?.meta ?? {};
+  const meta = data?.meta ?? data ?? {}; // the server sends the paging beside the rows
 
   const handleDownloadPdf = () => {
     setDownloading(true);

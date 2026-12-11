@@ -217,7 +217,7 @@ export default function CashflowPage() {
   };
 
   const entries = data?.entries?.data || [];
-  const meta    = data?.entries?.meta;
+  const meta    = data?.entries?.meta ?? data?.entries; // the server sends the paging beside the rows
   const summary = data?.summary;
 
   return (

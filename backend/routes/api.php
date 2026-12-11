@@ -219,6 +219,7 @@ Route::middleware(['auth:sanctum', 'license'])->group(function () {
         Route::post('/purchase-orders/{purchaseOrder}/approve', [PurchaseOrderController::class, 'approve']);
         Route::post('/purchase-orders/{purchaseOrder}/receive', [PurchaseOrderController::class, 'receive']);
         Route::apiResource('purchase-orders', PurchaseOrderController::class)->except(['update', 'destroy']);
+        Route::delete('/purchase-orders/{purchaseOrder}', [PurchaseOrderController::class, 'destroy'])->middleware('permission:manage_purchase_orders');
     });
 
     // Production runs: ingredients / raw materials in, finished goods out (ProductionController)

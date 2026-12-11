@@ -1,7 +1,7 @@
 import { useState, useEffect, useRef } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { purchaseOrdersApi, suppliersApi, branchesApi, warehousesApi, settingsApi } from '../api';
-import { Plus, Search, CheckCircle, Loader2, X, Truck, Eye, Printer, PackageCheck, FileText } from 'lucide-react';
+import { Plus, Search, CheckCircle, Loader2, X, Truck, Eye, Printer, PackageCheck, FileText, Trash2 } from 'lucide-react';
 import Pagination from '../components/ui/Pagination';
 import RowActionsMenu from '../components/ui/RowActionsMenu';
 import { useForm } from 'react-hook-form';
@@ -31,6 +31,8 @@ const STATUS_COLORS: Record<string, string> = {
 };
 
 const RECEIVABLE_STATUSES = ['approved', 'ordered', 'partially_received'];
+// Goods have come in on these: they're part of the stock records, so they can't be deleted.
+const RECEIVED_STATUSES = ['received', 'partially_received'];
 
 const poSchema = z.object({
   supplier_id: z.coerce.number().min(1),
@@ -747,8 +749,30 @@ export default function PurchasesPage() {
     },
   });
 
+  const canDelete = useAuthStore((s) => s.hasRole('admin') || s.hasPermission('manage_purchase_orders'));
+  const deleteMutation = useMutation({
+    mutationFn: (po: { id: number; reference: string }) => purchaseOrdersApi.delete(po.id),
+    onSuccess: (_, po) => {
+      toast.success(`${po.reference} deleted`);
+      // The last one on a later page: back to the page before.
+      if (orders.length === 1 && page > 1) setPage(page - 1);
+      qc.invalidateQueries({ queryKey: ['purchase-orders'] });
+    },
+    onError: (e: any) => {
+      toast.error(e.response?.data?.message ?? 'The server didn’t answer, so nothing was deleted.', { duration: 6000 });
+      qc.invalidateQueries({ queryKey: ['purchase-orders'] });
+    },
+  });
+  const confirmDelete = (o: any) => {
+    if (RECEIVED_STATUSES.includes(o.status)) {
+      toast.error(`${o.reference} can’t be deleted: goods have been received on it, so it’s part of your stock records.`, { duration: 6000 });
+      return;
+    }
+    if (confirm(`Delete purchase order ${o.reference}${o.supplier?.name ? ` (${o.supplier.name})` : ''} for ${formatAmount(parseFloat(o.total || 0))}?\n\nThis can’t be undone.`)) deleteMutation.mutate(o);
+  };
+
   const orders = data?.data || [];
-  const meta = data?.meta;
+  const meta = data?.meta ?? data; // the server sends the paging beside the rows
 
   return (
     <div className="space-y-6">
@@ -758,7 +782,7 @@ export default function PurchasesPage() {
       </div>
       <div className="bg-white rounded-md shadow-sm border border-gray-100 overflow-hidden">
         <div className="p-4 border-b border-gray-100 flex flex-wrap gap-3 items-center">
-          <div className="relative flex-1 max-w-sm"><Search size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" /><input value={search} onChange={(e) => { setSearch(e.target.value); setPage(1); }} placeholder="Search orders..." className="w-full pl-9 pr-4 py-2 border border-gray-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-amber-500" /></div>
+          <div className="relative flex-1 max-w-sm"><Search size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" /><input value={search} onChange={(e) => { setSearch(e.target.value); setPage(1); }} placeholder="Reference, supplier or product..." className="w-full pl-9 pr-4 py-2 border border-gray-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-amber-500" /></div>
           {(branchData as any[] || []).length > 1 && (
             <select value={branchId} onChange={(e) => { setBranchId(e.target.value); setPage(1); }} className="border border-gray-200 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-amber-500">
               <option value="">All Branches</option>
@@ -795,6 +819,14 @@ export default function PurchasesPage() {
                               icon: <PackageCheck size={14} />,
                               hidden: !RECEIVABLE_STATUSES.includes(o.status),
                               onClick: () => setViewingId(o.id),
+                            },
+                            {
+                              label: 'Delete',
+                              icon: <Trash2 size={14} />,
+                              danger: true,
+                              hidden: !canDelete,
+                              disabled: deleteMutation.isPending,
+                              onClick: () => confirmDelete(o),
                             },
                           ]}
                         />

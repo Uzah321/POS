@@ -13,7 +13,7 @@ use Illuminate\Support\Facades\DB;
  * they all show the same figure.
  *
  * Only stock there to sell counts: an active product whose stock is tracked,
- * never a made-to-order item (its "stock" is only how many its ingredients
+ * never one marked Not for sale (cleaning materials) or a made-to-order item (its "stock" is only how many its ingredients
  * could make) and never a balance below zero. A variant is valued at its own
  * prices when it has them, as the till charges it.
  */
@@ -26,6 +26,7 @@ class StockValuation
             ->select('products.id')
             ->where('products.is_active', true)
             ->where('products.track_stock', true)
+            ->where('products.not_for_sale', false)
             ->where('products.made_to_order', false)
             ->when($branchId, fn ($q) => $q->where('products.branch_id', $branchId));
     }

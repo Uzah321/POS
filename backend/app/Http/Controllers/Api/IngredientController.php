@@ -235,9 +235,13 @@ class IngredientController extends BaseApiController
             'warehouse_id' => 'required|exists:warehouses,id',
             'quantity'     => 'required|numeric|min:0.001',
             'reason'       => 'nullable|string',
+            // A delivery (the Kitchen Ingredients report's Received Qty) unless
+            // it's said to be a correction (its Adjusted Qty).
+            'delivery'     => 'sometimes|boolean',
         ]);
+        $delivery = (bool) ($data['delivery'] ?? true);
 
-        DB::transaction(function () use ($request, $ingredient, $data) {
+        DB::transaction(function () use ($request, $ingredient, $data, $delivery) {
             $stock = IngredientStock::firstOrNew([
                 'ingredient_id' => $ingredient->id,
                 'warehouse_id'  => $data['warehouse_id'],
@@ -252,8 +256,8 @@ class IngredientController extends BaseApiController
                 'ingredient_id'      => $ingredient->id,
                 'warehouse_id'       => $data['warehouse_id'],
                 'user_id'            => $request->user()->id,
-                'type'               => 'in',
-                'reason'             => $data['reason'] ?? 'Manual stock addition',
+                'type'               => $delivery ? 'in' : 'correction',
+                'reason'             => $data['reason'] ?? ($delivery ? 'Manual stock addition' : 'Stock correction'),
                 'quantity_before'    => $before,
                 'quantity_adjusted'  => (float) $data['quantity'],
                 'quantity_after'     => $after,

@@ -187,7 +187,7 @@ export default function CashierPage() {
         db.products.clear().then(() => db.products.bulkPut(data)).catch(() => {});
         return data;
       } catch {
-        const cached = await db.products.toArray();
+        const cached = (await db.products.toArray()).filter((p) => !p.not_for_sale);
         return cached.length > 0 ? cached : [];
       }
     },

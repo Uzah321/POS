@@ -90,6 +90,9 @@ class InventoryController extends BaseApiController
             // A write-off (damage/wastage or an "out" removal) needs a reason on
             // record — additions/corrections don't force one.
             'reason'       => [Rule::requiredIf(in_array($request->type, ['damage', 'out'], true)), 'nullable', 'string'],
+            // Added stock that came from a supplier (GRV-…: the Stock Movement
+            // report's GRV Qty) rather than a correction (its Adjusted Qty).
+            'delivery'     => 'sometimes|boolean',
             'items'        => 'required|array|min:1',
             'items.*.product_id'         => 'required|exists:products,id',
             'items.*.product_variant_id' => 'nullable|exists:product_variants,id',
@@ -99,6 +102,7 @@ class InventoryController extends BaseApiController
 
         return DB::transaction(function () use ($data, $request) {
             $adj = StockAdjustment::create([
+                ...($data['type'] === 'in' && ($data['delivery'] ?? false) ? ['reference' => self::deliveryReference()] : []),
                 'warehouse_id' => $data['warehouse_id'],
                 'user_id'      => $request->user()->id,
                 'type'         => $data['type'],
@@ -161,6 +165,12 @@ class InventoryController extends BaseApiController
 
             return $this->success($adj->load('items.product'), 'Stock adjusted', 201);
         });
+    }
+
+    /** What marks added stock as a delivery: the Stock Movement report's GRV Qty. */
+    private static function deliveryReference(): string
+    {
+        return 'GRV-' . strtoupper(uniqid());
     }
 
     /** Audit trail — every manual stock adjustment (add/remove/wastage/correction), optionally scoped to one product. */
@@ -340,6 +350,8 @@ class InventoryController extends BaseApiController
         DB::transaction(function () use ($request, $warehouseId, $branchId, $catalog, $parseNumber, $adding, &$created, &$updated, &$skipped, &$stocked, &$errors) {
             // Every stock change in the file, as one adjustment.
             $adjustment = StockAdjustment::create([
+                // Adding is for a delivery, as the import window says.
+                ...($adding ? ['reference' => self::deliveryReference()] : []),
                 'warehouse_id' => $warehouseId,
                 'user_id'      => $request->user()?->id,
                 'type'         => $adding ? 'in' : 'correction',

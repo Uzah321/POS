@@ -16,12 +16,13 @@ use Illuminate\Support\Facades\DB;
  * Stock isn't kept as a ledger, so the movements come from the records each
  * change leaves behind, dated when the stock changed:
  *   Sales      — sale lines (when rung up), less voids and restocked refunds
- *   GRV        — goods received against purchase orders
+ *   GRV        — goods received against purchase orders, and stock added
+ *                as a delivery (Add Stock, an Excel import that adds)
  *   Transfers  — out when dispatched, in when received, back if cancelled
- *   Adjusted   — stock adjustments (add stock, wastage, corrections, opening
- *                stock, Excel imports) and stocktakes
+ *   Adjusted   — stock adjustments (other stock added, wastage, corrections,
+ *                opening stock, Excel imports that set it) and stocktakes
  *   Issued     — stock taken out to make something (production) or issued
- *                out (an "out" adjustment)
+ *                to someone (Issue Stock: an "out" adjustment)
  *   Produced   — finished goods a production run made
  *
  * The closing figure is worked back from the stock on hand now, less
@@ -199,9 +200,11 @@ final class StockMovements
 
         // Stock adjustments, by what they actually changed (after − before: a
         // removal stops at 0). A production run's are PRD-… (what it made) and
-        // PRD-…-OUT (what it used); an "out" adjustment is stock issued out.
+        // PRD-…-OUT (what it used); GRV-… is a delivery; an "out" adjustment
+        // is stock issued out.
         $kind = "CASE WHEN stock_adjustments.reference LIKE 'PRD-%-OUT' THEN 'issued' "
             . "WHEN stock_adjustments.reference LIKE 'PRD-%' THEN 'produced' "
+            . "WHEN stock_adjustments.reference LIKE 'GRV-%' THEN 'grv' "
             . "WHEN stock_adjustments.type = 'out' THEN 'issued' ELSE 'adjusted' END";
         $adjustments = $within(DB::table('stock_adjustment_items')->join('stock_adjustments', 'stock_adjustments.id', '=', 'stock_adjustment_items.stock_adjustment_id'), 'stock_adjustments.warehouse_id')
             ->where('stock_adjustment_items.created_at', '>=', $start)

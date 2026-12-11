@@ -6,6 +6,7 @@ use App\Models\Stock;
 use App\Models\StockAdjustment;
 use App\Models\StockAdjustmentItem;
 use App\Models\IngredientStock;
+use App\Models\IngredientStockAdjustment;
 use App\Models\Warehouse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -96,17 +97,40 @@ class StocktakeController extends BaseApiController {
                     'cost_price'          => (float) ($stock->product?->cost_price ?? 0),
                 ]);
             };
+            // An ingredient's likewise, on its Stock History: the Kitchen
+            // Ingredients report's Adjusted Qty.
+            $setIngredientCounted = function (IngredientStock $stock, float $counted) use ($request, $stocktake) {
+                $before = (float) $stock->quantity;
+                $stock->update(['quantity' => $counted]);
+                if (abs($counted - $before) < 0.0000001) {
+                    return;
+                }
+                IngredientStockAdjustment::create([
+                    'reference'         => "{$stocktake->reference}-I{$stock->id}",
+                    'ingredient_id'     => $stock->ingredient_id,
+                    'warehouse_id'      => $stock->warehouse_id,
+                    'user_id'           => $request->user()->id,
+                    'type'              => 'correction',
+                    'reason'            => "Stocktake {$stocktake->reference}",
+                    'quantity_before'   => $before,
+                    'quantity_adjusted' => $counted - $before,
+                    'quantity_after'    => $counted,
+                ]);
+            };
             foreach($stocktake->items as $item) {
                 if (is_null($item->counted_qty)) continue;
 
                 if ($item->ingredient_stock_id) {
-                    IngredientStock::where('id', $item->ingredient_stock_id)->update(['quantity' => $item->counted_qty]);
+                    $stock = IngredientStock::find($item->ingredient_stock_id);
+                    if ($stock) $setIngredientCounted($stock, (float) $item->counted_qty);
                 } elseif ($item->ingredient_id) {
                     // Legacy ingredient line without a stock_id — shouldn't occur for
                     // items created after this feature shipped, but mirrors the
                     // product fallback below just in case.
                     $wIds = Warehouse::where('branch_id', $stocktake->branch_id)->pluck('id');
-                    IngredientStock::where('ingredient_id', $item->ingredient_id)->whereIn('warehouse_id', $wIds)->update(['quantity' => $item->counted_qty]);
+                    foreach (IngredientStock::where('ingredient_id', $item->ingredient_id)->whereIn('warehouse_id', $wIds)->get() as $stock) {
+                        $setIngredientCounted($stock, (float) $item->counted_qty);
+                    }
                 } elseif ($item->stock_id) {
                     // Update exactly the stock row this line was counted from — a product
                     // with more than one warehouse/batch row gets one line per row, and

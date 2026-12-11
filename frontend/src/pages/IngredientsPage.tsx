@@ -1,8 +1,8 @@
 import { useState } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient, keepPreviousData } from '@tanstack/react-query';
 import { ingredientsApi, unitsApi, suppliersApi, warehousesApi } from '../api';
-import { Plus, Search, Edit, Wheat, X, Loader2, Trash2, Store, ListOrdered, PackageX, PackagePlus, PackageMinus, History } from 'lucide-react';
+import { Plus, Search, Edit, Wheat, X, Loader2, Trash2, Store, ListOrdered, PackageX, PackagePlus, PackageMinus, PackageOpen, History, BarChart2 } from 'lucide-react';
 import Pagination from '../components/ui/Pagination';
 import RowActionsMenu from '../components/ui/RowActionsMenu';
 import { useForm, useWatch } from 'react-hook-form';
@@ -11,6 +11,9 @@ import { zodResolver } from '@hookform/resolvers/zod';
 import toast from 'react-hot-toast';
 import { offlineMutate } from '../lib/offlineMutation';
 import { useCurrencyStore } from '../stores/currencyStore';
+import { useAuthStore } from '../stores/authStore';
+import DeliveryChoice from '../components/inventory/DeliveryChoice';
+import IssueStockModal, { type IssueItem } from '../components/inventory/IssueStockModal';
 
 // A saved ingredient's empty SKU/barcode/stock unit come back as null —
 // accept it, or editing one fails on a field that isn't even shown in error.
@@ -486,10 +489,12 @@ function StockAdjustModal({ ingredient, mode, onClose }: { ingredient: any; mode
   const [quantity, setQuantity] = useState('');
   const [reason, setReason] = useState('');
   const [customReason, setCustomReason] = useState('');
+  // Which column of the Kitchen Ingredients report it goes in: Received, or Adjusted.
+  const [delivery, setDelivery] = useState<boolean | null>(null);
   const isAdd = mode === 'add';
 
   const mutation = useMutation({
-    mutationFn: (payload: { warehouse_id: number; quantity: number; reason?: string }) =>
+    mutationFn: (payload: { warehouse_id: number; quantity: number; reason?: string; delivery?: boolean }) =>
       offlineMutate(
         () => (isAdd ? ingredientsApi.addStock(ingredient.id, payload) : ingredientsApi.subtractStock(ingredient.id, payload as any)),
         'ingredient_stocks', isAdd ? 'add' : 'subtract', payload, ingredient.id
@@ -521,7 +526,8 @@ function StockAdjustModal({ ingredient, mode, onClose }: { ingredient: any; mode
     if (!qty || qty <= 0) { toast.error('Enter a valid quantity'); return; }
     const finalReason = reason === 'Other' ? customReason.trim() : reason;
     if (!isAdd && !finalReason) { toast.error('Select or enter a reason'); return; }
-    mutation.mutate({ warehouse_id: Number(warehouseId), quantity: qty, reason: finalReason || undefined });
+    if (isAdd && delivery === null) { toast.error('Say whether it’s a delivery or a correction'); return; }
+    mutation.mutate({ warehouse_id: Number(warehouseId), quantity: qty, reason: finalReason || undefined, ...(isAdd && delivery !== null ? { delivery } : {}) });
   };
 
   return (
@@ -557,6 +563,7 @@ function StockAdjustModal({ ingredient, mode, onClose }: { ingredient: any; mode
               className={field}
             />
           </div>
+          {isAdd && <DeliveryChoice value={delivery} onChange={setDelivery} />}
           {!isAdd && (
             <div>
               <label className="text-sm font-semibold text-gray-700">Reason *</label>
@@ -643,7 +650,7 @@ function IngredientHistoryModal({ ingredient, onClose }: { ingredient: any; onCl
                       <td className="px-4 py-2 text-right tabular-nums text-gray-700">{r.quantity_after}</td>
                       <td className="px-4 py-2 text-gray-500">{r.warehouse?.name ?? '-'}</td>
                       <td className="px-4 py-2 text-gray-500">{r.user?.name ?? '-'}</td>
-                      <td className="px-4 py-2 text-gray-500">{r.reason ?? '-'}</td>
+                      <td className="px-4 py-2 text-gray-500">{[r.issued_to && `Issued to ${r.issued_to}`, r.reason].filter(Boolean).join(' · ') || '-'}</td>
                     </tr>
                   );
                 })}
@@ -666,6 +673,11 @@ export default function IngredientsPage() {
   const [modal, setModal] = useState<{ open: boolean; ingredient?: any }>({ open: false });
   const [adjustFor, setAdjustFor] = useState<{ ingredient: any; mode: 'add' | 'subtract' } | null>(null);
   const [historyFor, setHistoryFor] = useState<any>(null);
+  // Issue Stock: open with nothing in it, or an ingredient already in the list.
+  const [issue, setIssue] = useState<{ first?: IssueItem } | null>(null);
+  const { hasPermission, hasRole } = useAuthStore();
+  const canIssue = hasRole('admin') || hasPermission('manage_inventory');
+  const canSeeReports = hasRole('admin') || hasPermission('view_reports');
   const [selectedIds, setSelectedIds] = useState<Set<number>>(new Set());
   const qc = useQueryClient();
   const { formatCost } = useCurrencyStore();
@@ -739,6 +751,18 @@ export default function IngredientsPage() {
             >
               {bulkDeleteMutation.isPending ? <Loader2 size={14} className="animate-spin" /> : <Trash2 size={14} />}
               Delete ({selectedIds.size})
+            </button>
+          )}
+          {canSeeReports && (
+            <Link to="/reports?tab=Kitchen Ingredients"
+              className="flex items-center gap-1.5 border border-gray-200 bg-white hover:bg-gray-50 text-gray-700 px-3 py-2 rounded-md text-sm font-semibold">
+              <BarChart2 size={15} /> Movement report
+            </Link>
+          )}
+          {canIssue && (
+            <button type="button" onClick={() => setIssue({})}
+              className="flex items-center gap-1.5 bg-indigo-600 hover:bg-indigo-700 text-white px-4 py-2 rounded-md text-sm font-semibold">
+              <PackageOpen size={15} /> Issue Stock
             </button>
           )}
           <button
@@ -838,6 +862,8 @@ export default function IngredientsPage() {
                     <RowActionsMenu
                       actions={[
                         { label: 'Add Stock', icon: <PackagePlus size={14} />, onClick: () => setAdjustFor({ ingredient: ing, mode: 'add' }) },
+                        { label: 'Issue Stock', icon: <PackageOpen size={14} />, hidden: !canIssue,
+                          onClick: () => setIssue({ first: { kind: 'ingredient', id: ing.id, name: ing.name, sku: ing.sku, unit: ing.unit?.abbreviation || ing.stock_unit, inStock: Number(ing.total_stock ?? 0) } }) },
                         { label: 'Remove Stock (Wastage)', icon: <PackageMinus size={14} />, onClick: () => setAdjustFor({ ingredient: ing, mode: 'subtract' }) },
                         { label: 'Stock History', icon: <History size={14} />, onClick: () => setHistoryFor(ing) },
                         { label: 'Edit', icon: <Edit size={14} />, onClick: () => setModal({ open: true, ingredient: ing }) },
@@ -858,6 +884,7 @@ export default function IngredientsPage() {
       {modal.open && <IngredientModal ingredient={modal.ingredient} onClose={() => setModal({ open: false })} />}
       {adjustFor && <StockAdjustModal ingredient={adjustFor.ingredient} mode={adjustFor.mode} onClose={() => setAdjustFor(null)} />}
       {historyFor && <IngredientHistoryModal ingredient={historyFor} onClose={() => setHistoryFor(null)} />}
+      {issue && <IssueStockModal first={issue.first} onClose={() => setIssue(null)} />}
     </div>
   );
 }

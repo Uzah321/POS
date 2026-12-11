@@ -1,14 +1,16 @@
 import { useState } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { inventoryApi, reportsApi, warehousesApi } from '../api';
-import { Search, AlertTriangle, Loader2, Plus, FileSpreadsheet, ChefHat } from 'lucide-react';
+import { Search, AlertTriangle, Loader2, Plus, FileSpreadsheet, ChefHat, PackageOpen, BarChart2 } from 'lucide-react';
 import { useAuthStore } from '../stores/authStore';
 import { useCurrencyStore } from '../stores/currencyStore';
 import Pagination from '../components/ui/Pagination';
 import BranchFilter from '../components/BranchFilter';
 import InventoryImportModal from '../components/inventory/InventoryImportModal';
 import AddStockModal from '../components/inventory/AddStockModal';
+import IssueStockModal from '../components/inventory/IssueStockModal';
+import { hasPart } from '../lib/edition';
 
 export default function InventoryPage() {
   const [searchParams] = useSearchParams();
@@ -20,6 +22,7 @@ export default function InventoryPage() {
   const [branchId, setBranchId] = useState('');
 
   const [showAddStock, setShowAddStock] = useState(false);
+  const [showIssue, setShowIssue] = useState(false);
 
   const { data, isLoading } = useQuery({
     queryKey: ['inventory', search, page, filter, branchId],
@@ -30,6 +33,7 @@ export default function InventoryPage() {
   // are report figures, so only someone who can open Reports sees them here.
   const { hasPermission, hasRole } = useAuthStore();
   const canSeeValue = hasRole('admin') || hasPermission('view_reports');
+  const canIssue = hasPart('stock_issues') && (hasRole('admin') || hasPermission('manage_inventory'));
   const { format: fmt } = useCurrencyStore();
   const { data: valuation } = useQuery({
     // Under 'inventory' so every stock change that refreshes the list refreshes this too.
@@ -57,6 +61,12 @@ export default function InventoryPage() {
         </div>
         <div className="flex flex-wrap gap-2">
           <BranchFilter value={branchId} onChange={(v) => { setBranchId(v); setPage(1); }} />
+          {canSeeValue && hasPart('advanced_reports') && (
+            <Link to="/reports?tab=Stock Movement"
+              className="inline-flex items-center gap-2 border border-gray-200 bg-white hover:bg-gray-50 text-gray-700 font-semibold px-4 py-2.5 rounded-md text-sm transition-colors">
+              <BarChart2 size={16} /> Movement report
+            </Link>
+          )}
           <button type="button" onClick={() => setShowImport(true)}
             className="inline-flex items-center gap-2 bg-blue-600 hover:bg-blue-700 text-white font-semibold px-4 py-2.5 rounded-md text-sm transition-colors shadow-sm">
             <FileSpreadsheet size={16} /> Import Excel
@@ -68,6 +78,12 @@ export default function InventoryPage() {
           >
             <Plus size={16} /> Add Stock
           </button>
+          {canIssue && (
+            <button type="button" onClick={() => setShowIssue(true)}
+              className="inline-flex items-center gap-2 bg-indigo-600 hover:bg-indigo-700 text-white font-semibold px-4 py-2.5 rounded-md text-sm transition-colors shadow-sm">
+              <PackageOpen size={16} /> Issue Stock
+            </button>
+          )}
         </div>
       </div>
 
@@ -162,6 +178,9 @@ export default function InventoryPage() {
                         <div className="flex items-center gap-2">
                           {(isLow || isOut) && <AlertTriangle size={14} className={isOut ? 'text-red-500' : 'text-yellow-500'} />}
                           <span className="text-sm font-medium text-gray-900">{s.name}</span>
+                          {s.not_for_sale && (
+                            <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded-full bg-gray-100 text-gray-600" title="The shop uses it itself — it never shows on a till">Not for sale</span>
+                          )}
                           {s.made_to_order && (
                             <span className="inline-flex items-center gap-1 text-[10px] font-semibold px-1.5 py-0.5 rounded-full bg-orange-100 text-orange-700" title="Assembled from its recipe when sold — see Stock Production → Recipes">
                               <ChefHat size={10} /> Made on Order
@@ -191,6 +210,8 @@ export default function InventoryPage() {
       </div>
       {/* Add Stock Modal */}
       {showImport && <InventoryImportModal onClose={() => setShowImport(false)} />}
+
+      {showIssue && <IssueStockModal onClose={() => setShowIssue(false)} />}
 
       {showAddStock && (
         <AddStockModal

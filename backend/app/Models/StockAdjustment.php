@@ -5,7 +5,7 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
 
 class StockAdjustment extends Model
 {
-    protected $fillable = ['reference', 'warehouse_id', 'user_id', 'type', 'reason'];
+    protected $fillable = ['reference', 'warehouse_id', 'user_id', 'type', 'reason', 'issued_to'];
 
     protected static function booted(): void
     {

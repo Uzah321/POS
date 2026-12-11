@@ -6,7 +6,7 @@ import type { ScaleDevice } from '../lib/hardware/scale';
 import { useKitchenStations } from '../hooks/useKitchenStations';
 import { db, type LocalProduct } from '../lib/db';
 import { useCurrencyStore } from '../stores/currencyStore';
-import { Plus, Search, Edit, Package, X, Loader2, AlertTriangle, Tag, FileSpreadsheet, WifiOff, Trash2, Layers, BookOpen, Ruler, Image as ImageIcon, ChefHat, PackagePlus, PackageMinus, History, WandSparkles } from 'lucide-react';
+import { Plus, Search, Edit, Package, X, Loader2, AlertTriangle, Tag, FileSpreadsheet, WifiOff, Trash2, Layers, BookOpen, Ruler, Image as ImageIcon, ChefHat, PackagePlus, PackageMinus, PackageOpen, History, WandSparkles } from 'lucide-react';
 import Pagination from '../components/ui/Pagination';
 import RowActionsMenu from '../components/ui/RowActionsMenu';
 import { useForm } from 'react-hook-form';
@@ -19,6 +19,8 @@ import { useAuthStore } from '../stores/authStore';
 import { offlineMutate } from '../lib/offlineMutation';
 import { SUPERMARKET_ENABLED } from '../lib/shops';
 import { hasPart } from '../lib/edition';
+import DeliveryChoice from '../components/inventory/DeliveryChoice';
+import IssueStockModal, { type IssueItem } from '../components/inventory/IssueStockModal';
 
 function makeMutId() {
   return `mut-${Date.now()}-${Math.random().toString(36).slice(2)}`;
@@ -97,6 +99,7 @@ const schema = z.object({
   color: optionalText,
   image: optionalText,
   made_to_order: z.coerce.boolean().default(false),
+  not_for_sale: z.coerce.boolean().default(false),
   is_taxable: z.coerce.boolean().default(true),
   sold_by_weight: z.coerce.boolean().default(false),
   scale_id: z.preprocess((value) => value === '' || value === null ? undefined : value, z.coerce.number().positive().optional()),
@@ -335,6 +338,8 @@ function ProductModal({ product, onClose }: { product?: any; onClose: () => void
   const watchedBarcode = watch('barcode');
   const watchedImage = watch('image');
   const watchedMadeToOrder = watch('made_to_order');
+  // Stock the shop uses itself: what only matters on a till (price, tax, kitchen…) is left out.
+  const notForSale = !!watch('not_for_sale');
   const watchedIsTaxable = watch('is_taxable');
   const watchedSoldByWeight = watch('sold_by_weight');
 
@@ -384,7 +389,9 @@ function ProductModal({ product, onClose }: { product?: any; onClose: () => void
       try {
         const r = product ? await productsApi.update(product.id, payload) : await productsApi.create(payload);
         const saved = r.data?.data ?? r.data;
-        if (saved?.id) await db.products.put(saved as LocalProduct);
+        // The offline copy is what the tills sell from.
+        if (saved?.not_for_sale) await db.products.delete(saved.id);
+        else if (saved?.id) await db.products.put(saved as LocalProduct);
         return { offline: false };
       } catch (error: any) {
         if (error.response) {
@@ -478,6 +485,19 @@ function ProductModal({ product, onClose }: { product?: any; onClose: () => void
               <input {...register('name')} className={field} />
               {errors.name && <p className="text-red-500 text-xs mt-1">Required</p>}
             </div>
+            {hasPart('stock_issues') && (
+              <div className="sm:col-span-2 border border-gray-200 rounded-md px-3 py-2.5 bg-gray-50">
+                <label className="flex items-center gap-2 text-sm font-medium text-gray-700 select-none cursor-pointer">
+                  <input type="checkbox" {...register('not_for_sale', { onChange: (e) => { if (e.target.checked) setValue('made_to_order', false); } })} className="w-4 h-4 rounded border-gray-300 text-blue-600 focus:ring-blue-500" />
+                  Not for sale
+                </label>
+                <p className="text-xs text-gray-400 mt-1">
+                  {notForSale
+                    ? 'It never shows on a till. Hand it out with Issue Stock (Inventory → Stock Levels), and follow it under Reports → Cleaning Materials.'
+                    : 'For stock the shop uses itself, such as cleaning materials.'}
+                </p>
+              </div>
+            )}
             <div>
               <label className="text-sm font-semibold text-gray-700">SKU</label>
               {/* Generate: always on a new product; on a saved one only while it has none, so a code
@@ -505,7 +525,7 @@ function ProductModal({ product, onClose }: { product?: any; onClose: () => void
                 ? <p className="text-red-500 text-xs mt-1">{String(errors.hs_code.message)}</p>
                 : <p className="text-xs text-gray-400 mt-1">Printed on fiscal receipts. Empty uses the default in Settings › ZIMRA Fiscalisation.</p>}
             </div>
-            <div>
+            <div className={notForSale ? 'hidden' : ''}>
               <label className="text-sm font-semibold text-gray-700">Selling Price * <span className="text-gray-400 font-medium">({activeCurrency?.code || 'USD'})</span></label>
               <input type="number" step="any" {...register('selling_price')} className={field} />
               {errors.selling_price && <p className="text-red-500 text-xs mt-1">Required</p>}
@@ -647,7 +667,7 @@ function ProductModal({ product, onClose }: { product?: any; onClose: () => void
               <input type="number" step="any" min="0" {...register('reorder_level')} className={field} placeholder="5" />
               <p className="text-xs text-gray-400 mt-1">Flag as low stock at or below this quantity</p>
             </div>
-            <div>
+            <div className={notForSale ? 'hidden' : ''}>
               <label className="text-sm font-semibold text-gray-700">Kitchen Printer</label>
               <select {...register('kitchen_station_id')} className={field}>
                 <option value="">{!stations ? 'Default' : defaultStation ? `Default (${defaultStation.name})` : 'Default (by category)'}</option>
@@ -659,7 +679,7 @@ function ProductModal({ product, onClose }: { product?: any; onClose: () => void
                   : 'No stations yet — add Grill, Bar, etc. in Hardware → Kitchen Printer.'}
               </p>
             </div>
-            <div className="sm:col-span-2 border border-gray-200 rounded-md px-3 py-2.5 bg-gray-50">
+            <div className={`sm:col-span-2 border border-gray-200 rounded-md px-3 py-2.5 bg-gray-50 ${notForSale ? 'hidden' : ''}`}>
               <label className="flex items-center gap-2 text-sm font-medium text-gray-700 select-none cursor-pointer">
                 <input type="checkbox" {...register('made_to_order')} className="w-4 h-4 rounded border-gray-300 text-blue-600 focus:ring-blue-500" />
                 Made on Order
@@ -670,7 +690,7 @@ function ProductModal({ product, onClose }: { product?: any; onClose: () => void
                   : 'For items assembled at the till from raw ingredients (e.g. a pizza) rather than kept pre-made in stock.'}
               </p>
             </div>
-            <div className="sm:col-span-2 border border-gray-200 rounded-md px-3 py-2.5 bg-gray-50">
+            <div className={`sm:col-span-2 border border-gray-200 rounded-md px-3 py-2.5 bg-gray-50 ${notForSale ? 'hidden' : ''}`}>
               <label className="flex items-center gap-2 text-sm font-medium text-gray-700 select-none cursor-pointer">
                 <input type="checkbox" {...register('is_taxable')} className="w-4 h-4 rounded border-gray-300 text-blue-600 focus:ring-blue-500" />
                 Taxable
@@ -681,7 +701,7 @@ function ProductModal({ product, onClose }: { product?: any; onClose: () => void
                   : 'Tax-exempt — this product never carries tax, regardless of the store-wide tax setting.'}
               </p>
             </div>
-            <div className="sm:col-span-2 border border-gray-200 rounded-md px-3 py-2.5 bg-gray-50">
+            <div className={`sm:col-span-2 border border-gray-200 rounded-md px-3 py-2.5 bg-gray-50 ${notForSale ? 'hidden' : ''}`}>
               <label className="flex items-center gap-2 text-sm font-medium text-gray-700 select-none cursor-pointer">
                 <input type="checkbox" {...register('sold_by_weight')} className="w-4 h-4 rounded border-gray-300 text-blue-600 focus:ring-blue-500" />
                 Sold by Weight (kg)
@@ -758,6 +778,9 @@ function ProductStockAdjustModal({ product, mode, onClose }: { product: any; mod
   const [cost, setCost] = useState(product.cost_price ? String(parseFloat(product.cost_price) * rate) : '');
   const [reason, setReason] = useState('');
   const [customReason, setCustomReason] = useState('');
+  // Delivery or correction: which column of the Stock Movement report it goes in (Core's).
+  const asksDelivery = mode === 'add' && hasPart('advanced_reports');
+  const [delivery, setDelivery] = useState<boolean | null>(null);
   const isAdd = mode === 'add';
 
   const mutation = useMutation({
@@ -784,10 +807,12 @@ function ProductStockAdjustModal({ product, mode, onClose }: { product: any; mod
     if (!qty || qty <= 0) { toast.error('Enter a valid quantity'); return; }
     const finalReason = reason === 'Other' ? customReason.trim() : reason;
     if (!isAdd && !finalReason) { toast.error('Select or enter a reason'); return; }
+    if (asksDelivery && delivery === null) { toast.error('Say whether it’s a delivery or a correction'); return; }
     mutation.mutate({
       warehouse_id: Number(warehouseId),
       type: isAdd ? 'in' : 'damage',
-      reason: finalReason || 'Manual stock addition',
+      ...(delivery !== null ? { delivery } : {}),
+      reason: finalReason || (delivery === null ? 'Manual stock addition' : delivery ? 'Delivery' : 'Stock correction'),
       items: [{
         product_id: product.id,
         quantity: qty,
@@ -819,6 +844,7 @@ function ProductStockAdjustModal({ product, mode, onClose }: { product: any; mod
             <label className="text-sm font-semibold text-gray-700">Quantity to {isAdd ? 'Add' : 'Remove'} *</label>
             <input type="number" min="0" step="any" value={quantity} onChange={e => setQuantity(e.target.value)} placeholder="0" className={field} />
           </div>
+          {asksDelivery && <DeliveryChoice value={delivery} onChange={setDelivery} />}
           {isAdd ? (
             <div>
               <label className="text-sm font-semibold text-gray-700">Cost Price <span className="text-gray-400 font-medium">optional, {activeCurrency?.code || 'USD'}</span></label>
@@ -911,7 +937,7 @@ function ProductHistoryModal({ product, onClose }: { product: any; onClose: () =
                       <td className="px-4 py-2 text-right tabular-nums text-gray-700">{r.quantity_after}</td>
                       <td className="px-4 py-2 text-gray-500">{r.adjustment.warehouse?.name ?? '-'}</td>
                       <td className="px-4 py-2 text-gray-500">{r.adjustment.user?.name ?? '-'}</td>
-                      <td className="px-4 py-2 text-gray-500">{r.adjustment.reason ?? '-'}</td>
+                      <td className="px-4 py-2 text-gray-500">{[r.adjustment.issued_to && `Issued to ${r.adjustment.issued_to}`, r.adjustment.reason].filter(Boolean).join(' · ') || '-'}</td>
                     </tr>
                   );
                 })}
@@ -990,6 +1016,7 @@ export default function ProductsPage() {
   const [modal, setModal] = useState<{ open: boolean; product?: any }>({ open: false });
   const [adjustFor, setAdjustFor] = useState<{ product: any; mode: 'add' | 'subtract' } | null>(null);
   const [historyFor, setHistoryFor] = useState<any>(null);
+  const [issueFirst, setIssueFirst] = useState<IssueItem | null>(null);
   const [showImport, setShowImport] = useState(false);
   const [activeTab, setActiveTab] = useState<'products' | 'categories' | 'brands' | 'units'>('products');
   // Category management
@@ -1013,8 +1040,9 @@ export default function ProductsPage() {
 
   const { format: formatCurrency } = useCurrencyStore();
   const qcMain = useQueryClient();
-  const { user } = useAuthStore();
+  const { user, hasPermission } = useAuthStore();
   const isAdmin = user?.roles?.includes('admin');
+  const canIssue = hasPart('stock_issues') && (!!isAdmin || hasPermission('manage_inventory'));
 
   const { data: branchData } = useQuery({
     queryKey: ['branches'],
@@ -1403,6 +1431,11 @@ export default function ProductsPage() {
                                   <ChefHat size={10} /> Made on Order
                                 </span>
                               )}
+                              {p.not_for_sale && (
+                                <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded-full bg-gray-100 text-gray-600 whitespace-nowrap" title="The shop uses it itself — it never shows on a till">
+                                  Not for sale
+                                </span>
+                              )}
                             </div>
                             {p.barcode && <p className="text-xs text-gray-400">{p.barcode}</p>}
                           </div>
@@ -1426,7 +1459,7 @@ export default function ProductsPage() {
                         ) : <span className="text-gray-300">"</span>}
                       </td>
                       <td className="px-5 py-3.5">
-                        <span className="text-sm font-bold text-gray-900">{formatCurrency(parseFloat(p.selling_price || 0))}</span>
+                        <span className="text-sm font-bold text-gray-900">{p.not_for_sale ? '—' : formatCurrency(parseFloat(p.selling_price || 0))}</span>
                         <p className="text-xs text-gray-400">Cost: {formatCurrency(parseFloat(p.cost_price || 0))}</p>
                       </td>
                       <td className="px-5 py-3.5">
@@ -1456,6 +1489,12 @@ export default function ProductsPage() {
                               icon: <PackagePlus size={14} />,
                               onClick: () => setAdjustFor({ product: p, mode: 'add' }),
                               hidden: p.made_to_order || p.track_stock === false,
+                            },
+                            {
+                              label: 'Issue Stock',
+                              icon: <PackageOpen size={14} />,
+                              onClick: () => setIssueFirst({ kind: 'product', id: p.id, name: p.name, sku: p.sku, unit: p.unit?.abbreviation, inStock: Number(p.total_stock ?? 0) }),
+                              hidden: !canIssue || p.made_to_order || p.track_stock === false,
                             },
                             {
                               label: 'Remove Stock (Wastage)',
@@ -1927,6 +1966,7 @@ export default function ProductsPage() {
 
       {modal.open && <ProductModal product={modal.product} onClose={() => setModal({ open: false })} />}
       {adjustFor && <ProductStockAdjustModal product={adjustFor.product} mode={adjustFor.mode} onClose={() => setAdjustFor(null)} />}
+      {issueFirst && <IssueStockModal first={issueFirst} onClose={() => setIssueFirst(null)} />}
       {historyFor && <ProductHistoryModal product={historyFor} onClose={() => setHistoryFor(null)} />}
       {catProductsFor && <CategoryProductsModal category={catProductsFor} onClose={() => setCatProductsFor(null)} />}
       {showImport && <InventoryImportModal onClose={() => setShowImport(false)} />}

@@ -18,7 +18,7 @@ class Product extends Model
     protected $fillable = [
         'name', 'slug', 'sku', 'barcode', 'plu_code', 'hs_code', 'branch_id', 'category_id', 'business_type', 'brand_id', 'tax_rate_id', 'unit_id',
         'description', 'cost_price', 'selling_price', 'wholesale_price', 'image', 'color',
-        'has_variants', 'track_stock', 'made_to_order', 'is_active', 'is_taxable', 'sold_by_weight', 'scale_id', 'kitchen_station_id', 'reorder_level', 'reorder_quantity',
+        'has_variants', 'track_stock', 'made_to_order', 'is_active', 'not_for_sale', 'is_taxable', 'sold_by_weight', 'scale_id', 'kitchen_station_id', 'reorder_level', 'reorder_quantity',
         'expires', 'alert_quantity',
     ];
 
@@ -29,6 +29,7 @@ class Product extends Model
         'track_stock' => 'boolean',
         'made_to_order' => 'boolean',
         'is_active' => 'boolean',
+        'not_for_sale' => 'boolean',
         'is_taxable' => 'boolean',
         'sold_by_weight' => 'boolean',
         'expires' => 'boolean',
@@ -80,12 +81,16 @@ class Product extends Model
      * warehouse for $units sold, or puts it back when $units is negative (a
      * void or a refund). An ingredient with no stock row there gets one, so a
      * sale allowed past zero ("block negative stock" off) still shows up as a
-     * shortfall instead of not being taken off at all.
+     * shortfall instead of not being taken off at all. Each is recorded
+     * (IngredientUsage) for the Kitchen Ingredients report, to the 3 places
+     * stock is kept to so the two agree.
+     *
+     * @param  'sale'|'void'|'refund'  $kind
      */
-    public function useIngredients(int $warehouseId, float $units): void
+    public function useIngredients(int $warehouseId, float $units, string $kind, ?int $saleId): void
     {
         foreach ($this->ingredients()->get() as $row) {
-            $qty = (float) $row->quantity * $units;
+            $qty = round((float) $row->quantity * $units, 3);
             if ($qty == 0.0) {
                 continue;
             }
@@ -94,6 +99,14 @@ class Product extends Model
                 ['quantity' => 0]
             );
             $qty > 0 ? $stock->decrement('quantity', $qty) : $stock->increment('quantity', -$qty);
+            IngredientUsage::create([
+                'ingredient_id' => $row->ingredient_id,
+                'warehouse_id'  => $warehouseId,
+                'product_id'    => $this->id,
+                'sale_id'       => $saleId,
+                'kind'          => $kind,
+                'quantity'      => $qty,
+            ]);
         }
     }
 

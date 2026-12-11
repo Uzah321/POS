@@ -192,6 +192,7 @@ class StockTransferController extends BaseApiController
             'selling_price'    => $sourceProduct->selling_price,
             'wholesale_price'  => $sourceProduct->wholesale_price,
             'track_stock'      => $sourceProduct->track_stock,
+            'not_for_sale'     => (bool) $sourceProduct->not_for_sale,
             'reorder_level'    => $sourceProduct->reorder_level,
             'reorder_quantity' => $sourceProduct->reorder_quantity,
             'expires'          => $sourceProduct->expires,

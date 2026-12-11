@@ -405,7 +405,7 @@ class SaleController extends BaseApiController
             foreach ($sale->items as $item) {
                 $product = $productsById->get($item->product_id);
                 if ($product && $product->made_to_order) {
-                    $this->restoreIngredients($product, $sale->warehouse_id, (float) $item->quantity);
+                    $this->restoreIngredients($product, $sale, (float) $item->quantity);
                     continue;
                 }
 
@@ -912,7 +912,7 @@ class SaleController extends BaseApiController
             // Deduct from stock — a made-to-order item deducts its recipe's
             // ingredients instead, since it never carries its own stock row.
             if ($product && $product->made_to_order) {
-                $this->deductIngredients($product, $warehouseId, (float) $item['quantity']);
+                $this->deductIngredients($product, $warehouseId, (float) $item['quantity'], $sale);
             } else {
                 $this->deductStock($warehouseId, $item['product_id'], $item['product_variant_id'] ?? null, $item['quantity']);
             }
@@ -957,14 +957,14 @@ class SaleController extends BaseApiController
     }
 
     /** Deducts a made-to-order product's recipe ingredients for $qtySold units. */
-    private function deductIngredients(\App\Models\Product $product, int $warehouseId, float $qtySold): void
+    private function deductIngredients(\App\Models\Product $product, int $warehouseId, float $qtySold, Sale $sale): void
     {
-        $product->useIngredients($warehouseId, $qtySold);
+        $product->useIngredients($warehouseId, $qtySold, 'sale', $sale->id);
     }
 
     /** Restores a made-to-order product's recipe ingredients when its sale is voided. */
-    private function restoreIngredients(\App\Models\Product $product, int $warehouseId, float $qtySold): void
+    private function restoreIngredients(\App\Models\Product $product, Sale $sale, float $qtySold): void
     {
-        $product->useIngredients($warehouseId, -$qtySold);
+        $product->useIngredients($sale->warehouse_id, -$qtySold, 'void', $sale->id);
     }
 }

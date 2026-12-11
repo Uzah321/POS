@@ -8,7 +8,7 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 class IngredientStockAdjustment extends Model
 {
     protected $fillable = [
-        'reference', 'ingredient_id', 'warehouse_id', 'user_id', 'type', 'reason',
+        'reference', 'ingredient_id', 'warehouse_id', 'user_id', 'type', 'reason', 'issued_to',
         'quantity_before', 'quantity_adjusted', 'quantity_after',
     ];
 

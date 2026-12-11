@@ -4,6 +4,8 @@ import { FileSpreadsheet, Loader2, PackagePlus, Plus, Search, Trash2, X } from '
 import toast from 'react-hot-toast';
 import { inventoryApi, productsApi } from '../../api';
 import { offlineMutate } from '../../lib/offlineMutation';
+import { hasPart } from '../../lib/edition';
+import DeliveryChoice from './DeliveryChoice';
 
 interface Line {
   product: { id: number; name: string; sku?: string | null; category?: { name?: string } | null; unit?: { abbreviation?: string; name?: string } | null };
@@ -26,12 +28,15 @@ export default function AddStockModal({ warehouseId, onClose, onImport }: {
   const [lines, setLines] = useState<Line[]>([]);
   const [search, setSearch] = useState('');
   const [reason, setReason] = useState('');
+  // Delivery or correction: which column of the Stock Movement report it goes in (Core's).
+  const asksDelivery = hasPart('advanced_reports');
+  const [delivery, setDelivery] = useState<boolean | null>(null);
   const searchRef = useRef<HTMLInputElement>(null);
   const qtyRefs = useRef<Record<number, HTMLInputElement | null>>({});
 
   const { data: options = [], isFetching } = useQuery({
     queryKey: ['products-for-stock', search.trim()],
-    queryFn: () => productsApi.list({ search: search.trim(), per_page: 10, is_active: 1 }).then((r) => (r.data?.data?.data ?? []) as Line['product'][]),
+    queryFn: () => productsApi.list({ search: search.trim(), per_page: 10, is_active: 1, include_not_for_sale: 1 }).then((r) => (r.data?.data?.data ?? []) as Line['product'][]),
     enabled: search.trim().length >= 1,
     staleTime: 0,
   });
@@ -74,10 +79,12 @@ export default function AddStockModal({ warehouseId, onClose, onImport }: {
       qtyRefs.current[bad[0].product.id]?.focus();
       return;
     }
+    if (asksDelivery && delivery === null) { toast.error('Say whether it’s a delivery or a correction'); return; }
     save.mutate({
       warehouse_id: warehouseId,
       type: 'in',
-      reason: reason.trim() || 'Manual stock addition',
+      ...(delivery !== null ? { delivery } : {}),
+      reason: reason.trim() || (delivery === null ? 'Manual stock addition' : delivery ? 'Delivery' : 'Stock correction'),
       items: lines.map((l) => ({ product_id: l.product.id, quantity: parseFloat(l.qty), ...(l.cost !== '' ? { cost_price: parseFloat(l.cost) } : {}) })),
     });
   };
@@ -174,9 +181,11 @@ export default function AddStockModal({ warehouseId, onClose, onImport }: {
               </div>
             )}
 
+            {asksDelivery && <DeliveryChoice value={delivery} onChange={setDelivery} />}
+
             <div>
               <label className="block text-sm font-semibold text-gray-700 mb-1.5">Reason (optional)</label>
-              <input type="text" value={reason} onChange={(e) => setReason(e.target.value)} placeholder="e.g. New delivery, Opening stock..." className={inputCls} />
+              <input type="text" value={reason} onChange={(e) => setReason(e.target.value)} placeholder="e.g. Invoice 1042, Opening stock..." className={inputCls} />
             </div>
 
             <button type="button" onClick={onImport} className="text-xs font-semibold text-blue-600 hover:underline inline-flex items-center gap-1">

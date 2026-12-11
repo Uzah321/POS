@@ -87,7 +87,7 @@ class RefundController extends BaseApiController
                 // its own (the sale took its recipe's ingredients), so those go back.
                 $product = $saleItem->product_id ? Product::find($saleItem->product_id) : null;
                 if (($item['restock'] ?? true) && $product?->made_to_order) {
-                    $product->useIngredients($sale->warehouse_id, -$refundQty);
+                    $product->useIngredients($sale->warehouse_id, -$refundQty, 'refund', $sale->id);
                 } elseif ($item['restock'] ?? true) {
                     $stock = Stock::firstOrCreate(
                         ['product_id' => $saleItem->product_id, 'product_variant_id' => $saleItem->product_variant_id, 'warehouse_id' => $sale->warehouse_id],

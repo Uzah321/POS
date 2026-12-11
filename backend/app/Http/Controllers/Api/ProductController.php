@@ -33,6 +33,11 @@ class ProductController extends BaseApiController
             ->when($request->category_id, fn($q) => $q->where('category_id', $request->category_id))
             ->when($request->brand_id, fn($q) => $q->where('brand_id', $request->brand_id))
             ->when(isset($request->is_active), fn($q) => $q->where('is_active', $request->boolean('is_active')))
+            // Asking for the active products is asking what's for sale: every till
+            // does (an Android app from before Not for sale existed included), so it
+            // never shows stock the shop uses itself. A screen that stocks or issues
+            // products asks for those too.
+            ->when($request->boolean('is_active') && ! $request->boolean('include_not_for_sale'), fn($q) => $q->where('not_for_sale', false))
             ->when($request->low_stock, fn($q) => $q->whereHas('stocks', function ($sq) {
                 $sq->whereRaw('quantity <= products.reorder_level');
             }));
@@ -86,7 +91,8 @@ class ProductController extends BaseApiController
             'image'           => 'nullable|string|max:4000000',
             'color'           => 'nullable|string|max:9',
             'cost_price'      => 'required|numeric|min:0',
-            'selling_price'   => 'required|numeric|min:0.01',
+            'not_for_sale'    => 'boolean',
+            'selling_price'   => ['required', 'numeric', $request->boolean('not_for_sale') ? 'min:0' : 'min:0.01'],
             'wholesale_price' => 'nullable|numeric|min:0',
             'has_variants'    => 'boolean',
             'track_stock'     => 'boolean',
@@ -210,7 +216,8 @@ class ProductController extends BaseApiController
             'image'          => 'nullable|string|max:4000000',
             'color'          => 'nullable|string|max:9',
             'cost_price'     => 'sometimes|numeric|min:0',
-            'selling_price'  => 'sometimes|numeric|min:0.01',
+            'not_for_sale'   => 'boolean',
+            'selling_price'  => ['sometimes', 'numeric', $request->boolean('not_for_sale', (bool) $product->not_for_sale) ? 'min:0' : 'min:0.01'],
             'wholesale_price'=> 'nullable|numeric|min:0',
             'has_variants'   => 'boolean',
             'track_stock'    => 'boolean',
@@ -269,6 +276,7 @@ class ProductController extends BaseApiController
 
         $products = Product::with('category', 'taxRate', 'variants')
             ->where('is_active', true)
+            ->where('not_for_sale', false)
             ->when($branchId, fn($q) => $q->where('branch_id', $branchId))
             ->when($businessType, fn($q) => $this->scopeProductsToBusinessType($q, $businessType))
             ->where(function ($q) use ($term) {

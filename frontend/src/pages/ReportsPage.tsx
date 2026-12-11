@@ -1,4 +1,5 @@
 ﻿import { useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { categoriesApi, reportsApi, branchesApi } from '../api';
 import api from '../lib/axios';
@@ -13,13 +14,16 @@ import { exportToExcel } from '../utils/excel';
 import {
   SalesByTableReport, SalesByWaiterReport, PaymentsReport, DayComparisonReport, DiscountsVoidsReport,
 } from '../components/reports/OperationsReports';
-import StockMovementReport from '../components/reports/StockMovementReport';
+import StockMovementReport, { CleaningMaterialsReport, KitchenIngredientsReport } from '../components/reports/StockMovementReport';
+import ProductionReport from '../components/reports/ProductionReport';
 import FeedbackReport from '../components/reports/FeedbackReport';
 import { NEXA_REPORT_TABS, useEdition } from '../lib/edition';
 
-const tabs = ['Sales', 'Sales by Table', 'Sales by Waiter', 'Payments', 'Day Comparison', 'Discounts & Voids', 'Profit & Loss', 'Inventory', 'Stock Movement', 'Cashier Performance', 'Customer Feedback', 'Category Report', 'Daily Summary', 'Monthly Report', 'Stock Variances', 'Weighing Scales', 'Branch Consolidation', 'Cashup History', 'Day End History'];
+const tabs = ['Sales', 'Sales by Table', 'Sales by Waiter', 'Payments', 'Day Comparison', 'Discounts & Voids', 'Profit & Loss', 'Inventory', 'Stock Movement', 'Cleaning Materials', 'Kitchen Ingredients', 'Production', 'Cashier Performance', 'Customer Feedback', 'Category Report', 'Daily Summary', 'Monthly Report', 'Stock Variances', 'Weighing Scales', 'Branch Consolidation', 'Cashup History', 'Day End History'];
 // These report tabs carry their own Excel export (see OperationsReports).
-const SELF_EXPORTING_TABS = ['Sales by Table', 'Sales by Waiter', 'Payments', 'Day Comparison', 'Discounts & Voids', 'Stock Movement', 'Customer Feedback'];
+const SELF_EXPORTING_TABS = ['Sales by Table', 'Sales by Waiter', 'Payments', 'Day Comparison', 'Discounts & Voids', 'Stock Movement', 'Cleaning Materials', 'Kitchen Ingredients', 'Production', 'Customer Feedback'];
+// Those whose own bar picks the dates, and that have no category: the page's filters have nothing to show but the branch.
+const BRANCH_ONLY_TABS = ['Day Comparison', 'Kitchen Ingredients', 'Production'];
 
 function printCashupReport(records: any[], from: string, to: string, fmt: (n: number) => string) {
   const statusColor = (s: string) => ({ pending: '#b45309', approved: '#16a34a', rejected: '#dc2626' }[s] ?? '#6b7280');
@@ -94,10 +98,14 @@ function printCashupReport(records: any[], from: string, to: string, fmt: (n: nu
 }
 
 export default function ReportsPage() {
-  const [tab, setTab] = useState('Sales');
   // Nexa has six of the tabs (lib/edition.ts).
   const edition = useEdition();
   const shownTabs = edition === 'core' ? tabs : tabs.filter((t) => NEXA_REPORT_TABS.includes(t));
+  // Kept in the address (?tab=Production), so other pages can link to a report.
+  const [searchParams, setSearchParams] = useSearchParams();
+  const asked = searchParams.get('tab') ?? '';
+  const tab = shownTabs.includes(asked) ? asked : 'Sales';
+  const setTab = (t: string) => setSearchParams({ tab: t }, { replace: true });
   const [from, setFrom] = useState(format(subDays(new Date(), 30), 'yyyy-MM-dd'));
   const [to, setTo] = useState(format(new Date(), 'yyyy-MM-dd'));
   const [dailyDate, setDailyDate] = useState(format(new Date(), 'yyyy-MM-dd'));
@@ -279,8 +287,8 @@ export default function ReportsPage() {
         )}
       </div>
 
-      {/* Filters — Day Comparison has its own date pickers, so only show the bar there if the branch picker needs it */}
-      {(tab !== 'Day Comparison' || (isAdmin && (branchData as any[]).length > 1)) && (
+      {/* Filters — only if this tab has one to show */}
+      {(!BRANCH_ONLY_TABS.includes(tab) || (isAdmin && (branchData as any[]).length > 1)) && (
       <div className="bg-white rounded-md p-4 shadow-sm border border-gray-100 flex flex-wrap gap-3 items-center">
         {['Sales', 'Sales by Table', 'Sales by Waiter', 'Payments', 'Discounts & Voids', 'Profit & Loss', 'Cashier Performance', 'Category Report', 'Stock Variances', 'Weighing Scales', 'Branch Consolidation', 'Cashup History'].includes(tab) && (
           <>
@@ -302,7 +310,7 @@ export default function ReportsPage() {
             ))}
           </select>
         )}
-        {['Inventory', 'Stock Movement', 'Stock Variances'].includes(tab) && (
+        {['Inventory', 'Stock Movement', 'Cleaning Materials', 'Stock Variances'].includes(tab) && (
           <>
             <label className="text-sm text-gray-600">Category:</label>
             <select value={categoryId} onChange={(e) => setCategoryId(e.target.value)} className="border border-gray-200 rounded-lg px-3 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-amber-500">
@@ -391,6 +399,9 @@ export default function ReportsPage() {
 
       {tab === 'Sales by Table' && <SalesByTableReport from={from} to={to} branchId={branchId} />}
       {tab === 'Stock Movement' && <StockMovementReport branchId={branchId} categoryId={categoryId} />}
+      {tab === 'Cleaning Materials' && <CleaningMaterialsReport branchId={branchId} categoryId={categoryId} />}
+      {tab === 'Kitchen Ingredients' && <KitchenIngredientsReport branchId={branchId} />}
+      {tab === 'Production' && <ProductionReport branchId={branchId} />}
       {tab === 'Customer Feedback' && <FeedbackReport branchId={branchId} />}
       {tab === 'Sales by Waiter' && <SalesByWaiterReport from={from} to={to} branchId={branchId} />}
       {tab === 'Payments' && <PaymentsReport from={from} to={to} branchId={branchId} />}

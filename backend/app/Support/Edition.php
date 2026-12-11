@@ -36,6 +36,7 @@ final class Edition
         'production',        // Production runs, Break Bulk (case units)
         'ingredients',       // Ingredients and product recipes
         'stocktake',         // Stocktake and Stock Reconciliation
+        'stock_issues',      // Issue Stock, and products marked Not for sale
         'transfers',         // Stock transfers between warehouses and branches
         'purchases',         // Purchase orders and suppliers
         'layby',

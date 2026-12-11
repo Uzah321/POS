@@ -31,6 +31,7 @@ use App\Http\Controllers\Api\RentalController;
 use App\Http\Controllers\Api\StockReconciliationController;
 use App\Http\Controllers\Api\ProductIngredientController;
 use App\Http\Controllers\Api\IngredientController;
+use App\Http\Controllers\Api\StockReportController;
 use App\Http\Controllers\Api\ProductCaseUnitController;
 use App\Http\Controllers\Api\LicenseController;
 use App\Http\Controllers\Api\TableController;
@@ -230,6 +231,10 @@ Route::middleware(['auth:sanctum', 'license'])->group(function () {
     Route::get('/inventory/stock-levels', [InventoryController::class, 'stockLevels']);
     Route::post('/inventory/adjust', [InventoryController::class, 'adjust']);
     Route::get('/inventory/adjustments', [InventoryController::class, 'adjustments']);
+    Route::middleware('edition:stock_issues')->group(function () {
+        Route::get('/inventory/issue-options', [\App\Http\Controllers\Api\StockIssueController::class, 'options'])->middleware('permission:view_inventory');
+        Route::post('/inventory/issue', [\App\Http\Controllers\Api\StockIssueController::class, 'store'])->middleware('permission:manage_inventory');
+    });
     Route::middleware('edition:transfers')->group(function () {
         Route::get('/inventory/transfers', [InventoryController::class, 'transferIndex']);
         Route::post('/inventory/transfers', [InventoryController::class, 'createTransfer']);
@@ -273,7 +278,10 @@ Route::middleware(['auth:sanctum', 'license'])->group(function () {
 
         // Core's own reports.
         Route::middleware('edition:advanced_reports')->group(function () {
-            Route::get('/reports/stock-movement', [ReportController::class, 'stockMovement']);
+            Route::get('/reports/stock-movement', [StockReportController::class, 'movement']);
+            Route::get('/reports/ingredient-movement', [StockReportController::class, 'ingredients']);
+            Route::get('/reports/production', [StockReportController::class, 'production']);
+            Route::get('/reports/stock-issues', [StockReportController::class, 'issues']);
             Route::get('/reports/profit-loss', [ReportController::class, 'profitLoss']);
             Route::get('/reports/cashier-performance', [ReportController::class, 'cashierPerformance']);
             Route::get('/reports/sales-by-table', [ReportController::class, 'salesByTable']);

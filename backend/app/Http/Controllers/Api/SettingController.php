@@ -47,7 +47,7 @@ class SettingController extends BaseApiController
      * Settings pages before Nov 2026 sent back every key they had loaded, so
      * these would go back to whatever that page had read.
      */
-    private const SYSTEM_KEYS = ['data_reset_at', 'license_key', 'license_state', WhatsAppCloud::VERIFY_TOKEN_KEY, Edition::SETTING];
+    private const SYSTEM_KEYS = ['data_reset_at', 'license_key', 'license_state', WhatsAppCloud::VERIFY_TOKEN_KEY, Edition::SETTING, 'ingredient_usage_since'];
 
     /**
      * Core-only parts a till switches on from a setting. On a Nexa site they

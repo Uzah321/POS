@@ -191,7 +191,9 @@ class AuditLog extends Model
         switch ($class) {
             case 'StockAdjustment':
             case 'IngredientStockAdjustment':
-                $type = self::ADJUSTMENT_TYPES[$this->val('type')] ?? 'Stock adjusted';
+                $type = $this->val('issued_to')
+                    ? 'Stock issued to ' . $this->val('issued_to')
+                    : (self::ADJUSTMENT_TYPES[$this->val('type')] ?? 'Stock adjusted');
                 if ($class === 'IngredientStockAdjustment') $type = 'Ingredient ' . lcfirst($type);
                 $where  = $this->val('warehouse_id') ? ' at ' . $ref('warehouse_id') : '';
                 $reason = $this->val('reason') ? ' · Reason: ' . $this->val('reason') : '';

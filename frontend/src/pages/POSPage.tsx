@@ -376,7 +376,7 @@ export default function POSPage() {
         return data;
       } catch {
         // API failed while nominally online - fall back to IndexedDB
-        const cached = await db.products.toArray();
+        const cached = (await db.products.toArray()).filter((p) => !p.not_for_sale);
         return cached.length > 0 ? cached : [];
       }
     },

@@ -1,16 +1,17 @@
 import { useState, useRef, useEffect, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
-import { useSearchParams } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { productsApi, warehousesApi, unitsApi, ingredientsApi, productionApi } from '../api';
 import {
   Loader2, Factory, Search, X, ChevronRight, BookOpen, TrendingUp, PackageOpen, Save,
-  Printer, Copy, Image as ImageIcon, Plus,
+  Printer, Copy, Image as ImageIcon, Plus, BarChart2,
 } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { offlineMutate } from '../lib/offlineMutation';
 import { fetchAllProducts } from '../lib/productSearch';
 import { useCurrencyStore } from '../stores/currencyStore';
+import { useAuthStore } from '../stores/authStore';
 
 function generateSku(): string {
   const letters = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
@@ -90,7 +91,7 @@ function ProductSearch({
 
   const { data: found, isFetching } = useQuery({
     queryKey: ['prod-search', q],
-    queryFn: () => productsApi.list({ search: q, per_page: 30, is_active: 1 })
+    queryFn: () => productsApi.list({ search: q, per_page: 30, is_active: 1, include_not_for_sale: 1 })
       .then(r => ({ rows: (r.data?.data?.data ?? []) as any[], total: Number(r.data?.data?.total ?? 0) })),
     enabled: q.length >= 1,
     staleTime: 0,
@@ -101,7 +102,7 @@ function ProductSearch({
   // Plain dropdown alternative to typing a search — lists every active product.
   const { data: allProducts = [] } = useQuery({
     queryKey: ['all-products-dropdown'],
-    queryFn: () => fetchAllProducts({ is_active: 1 }),
+    queryFn: () => fetchAllProducts({ is_active: 1, include_not_for_sale: 1 }),
     staleTime: 60000,
   });
 
@@ -1626,6 +1627,8 @@ export default function StockProductionPage() {
   const [recipeProductId, setRecipeProductId] = useState<number | null>(null);
 
   const [warehouseId, setWarehouseId] = useState<number | ''>('');
+  const { hasPermission, hasRole } = useAuthStore();
+  const canSeeReports = hasRole('admin') || hasPermission('view_reports');
 
   const { data: warehouses = [] } = useQuery({
     queryKey: ['warehouses'],
@@ -1659,13 +1662,21 @@ export default function StockProductionPage() {
   return (
     <div className="w-full space-y-6">
       {/* Header */}
-      <div>
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div>
         <h1 className="text-2xl font-bold text-gray-900 flex items-center gap-2">
           <Factory size={22} className="text-blue-600" /> Stock Production
         </h1>
         <p className="text-gray-400 text-sm mt-0.5">
           Record a batch made from ingredients, set each product's recipe and cost, or break bulk cases into individual units.
         </p>
+        </div>
+        {canSeeReports && (
+          <Link to="/reports?tab=Production"
+            className="inline-flex items-center gap-2 border border-gray-200 bg-white hover:bg-gray-50 text-gray-700 font-semibold px-4 py-2 rounded-md text-sm transition-colors">
+            <BarChart2 size={16} /> Production report
+          </Link>
+        )}
       </div>
 
       {/* Tabs — on a narrow phone the row scrolls sideways rather than pushing the page wider. */}

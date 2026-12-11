@@ -15,7 +15,7 @@ export type Edition = 'core' | 'nexa';
 
 /** Core's own parts: the same names as the server's (Edition::CORE_ONLY). */
 export type CorePart =
-  | 'production' | 'ingredients' | 'stocktake' | 'transfers' | 'purchases'
+  | 'production' | 'ingredients' | 'stocktake' | 'stock_issues' | 'transfers' | 'purchases'
   | 'layby' | 'quotations' | 'loyalty' | 'feedback' | 'whatsapp' | 'email'
   | 'finance' | 'attendance' | 'kitchen_display' | 'customer_display'
   | 'currency_exchange' | 'ecocash' | 'branches' | 'roles' | 'webhooks'
@@ -57,6 +57,7 @@ const ROUTE_PARTS: Record<string, CorePart> = {
 /** What each part is called when a Nexa site meets it. */
 export const PART_LABEL: Record<CorePart, string> = {
   production: 'Production', ingredients: 'Ingredients and recipes', stocktake: 'Stocktake',
+  stock_issues: 'Issuing stock',
   transfers: 'Stock transfers', purchases: 'Purchases and suppliers', layby: 'Layby',
   quotations: 'Quotations', loyalty: 'Loyalty', feedback: 'Customer feedback',
   whatsapp: 'WhatsApp', email: 'Email', finance: 'Finance', attendance: 'Attendance',

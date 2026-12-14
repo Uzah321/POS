@@ -66,6 +66,16 @@ export default function DashboardPage() {
               type="button"
               onClick={() => {
                 const next: BizType = businessType === 'restaurant' ? 'supermarket' : 'restaurant';
+                // This switches the whole shop, for everyone not assigned to one, and
+                // hides what belongs to the other mode: on 14 Dec 2026 three taps on a
+                // phone took Msilisi's restaurant products off the tills and its sales
+                // out of the reports. So it asks first and says what it does.
+                const name = (t: BizType) => (t === 'restaurant' ? 'Restaurant' : 'Supermarket');
+                if (!window.confirm(
+                  `Switch the whole shop to ${name(next)} mode?\n\n`
+                  + `Products and sales recorded in ${name(businessType)} mode won't show on the tills or in the reports `
+                  + `until someone switches back.\n\nOnly switch if you also run a ${next} here.`,
+                )) return;
                 setOverrideType(next);
                 changeMutation.mutate(next);
               }}

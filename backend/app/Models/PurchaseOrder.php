@@ -18,11 +18,11 @@ class PurchaseOrder extends Model
         'order_date' => 'date',
         'expected_date' => 'date',
         'approved_at' => 'datetime',
-        'subtotal' => 'decimal:2',
-        'tax_amount' => 'decimal:2',
-        'discount_amount' => 'decimal:2',
-        'total' => 'decimal:2',
-        'amount_paid' => 'decimal:2',
+        'subtotal' => 'decimal:6',
+        'tax_amount' => 'decimal:6',
+        'discount_amount' => 'decimal:6',
+        'total' => 'decimal:6',
+        'amount_paid' => 'decimal:6',
     ];
 
     protected static function booted(): void

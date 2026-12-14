@@ -15,9 +15,9 @@ class PurchaseOrderItem extends Model
     protected $casts = [
         'quantity' => 'decimal:3',
         'received_quantity' => 'decimal:3',
-        'unit_cost' => 'decimal:2',
-        'tax_amount' => 'decimal:2',
-        'subtotal' => 'decimal:2',
+        'unit_cost' => 'decimal:6',
+        'tax_amount' => 'decimal:6',
+        'subtotal' => 'decimal:6',
     ];
 
     public function purchaseOrder(): BelongsTo { return $this->belongsTo(PurchaseOrder::class); }

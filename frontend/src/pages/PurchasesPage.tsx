@@ -43,6 +43,16 @@ const poSchema = z.object({
   notes: z.string().optional(),
 });
 
+/**
+ * A stored (USD) cost in the currency being typed in, for a cost box: at R17 to
+ * the dollar, $0.588235 comes back as 10, not 9.999995. Amounts on these forms
+ * are typed in the user's currency and turned back into USD (toUsd) on save.
+ */
+function inCurrency(usd: unknown, rate: number): number {
+  const n = Number(usd);
+  return isFinite(n) ? Math.round(n * rate * 10000) / 10000 : 0;
+}
+
 /** Pulls a human-readable message out of a Laravel validation (422) error, or falls back to the generic message. */
 function extractErrorMessage(err: any): string {
   const data = err?.response?.data;
@@ -124,8 +134,10 @@ function POProductPicker({ products, value, onSelect }: { products: any[] | unde
 
 function POModal({ onClose }: { onClose: () => void }) {
   const qc = useQueryClient();
-  const { format: formatAmount, activeCurrency } = useCurrencyStore();
+  const { format: formatAmount, activeCurrency, toUsd } = useCurrencyStore();
+  const rate = activeCurrency?.exchange_rate || 1;
   const user = useAuthStore((s) => s.user);
+  // unit_cost here is in the user's currency (what's typed); it goes to the server in USD.
   const [items, setItems] = useState([{ product_id: '', quantity: 1, unit_cost: 0 }]);
   const { data: suppliers } = useQuery({
     queryKey: ['suppliers'],
@@ -197,7 +209,7 @@ function POModal({ onClose }: { onClose: () => void }) {
         ...d,
         items: items
           .filter((it) => it.product_id && it.quantity > 0)
-          .map((it) => ({ product_id: Number(it.product_id), quantity: it.quantity, unit_cost: it.unit_cost })),
+          .map((it) => ({ product_id: Number(it.product_id), quantity: it.quantity, unit_cost: toUsd(it.unit_cost) })),
       };
       return offlineMutate(() => purchaseOrdersApi.create(payload), 'purchase_orders', 'create', payload);
     },
@@ -213,9 +225,11 @@ function POModal({ onClose }: { onClose: () => void }) {
   const updateItem = (i: number, field: string, val: any) => setItems(items.map((it, idx) => idx === i ? { ...it, [field]: val } : it));
   const selectProduct = (i: number, productId: string) => {
     const p = products?.find((pr: any) => String(pr.id) === productId);
-    setItems(items.map((it, idx) => idx === i ? { ...it, product_id: productId, unit_cost: p?.cost_price ? Number(p.cost_price) : it.unit_cost } : it));
+    setItems(items.map((it, idx) => idx === i ? { ...it, product_id: productId, unit_cost: p?.cost_price ? inCurrency(p.cost_price, rate) : it.unit_cost } : it));
   };
+  // In the user's currency, like the costs it's made of; formatAmount takes USD.
   const total = items.reduce((s, i) => s + i.quantity * i.unit_cost, 0);
+  const totalUsd = toUsd(total);
   const onSubmit = (d: any) => {
     if (!items.some((it) => it.product_id && it.quantity > 0)) {
       toast.error('Add at least one item with a product and quantity');
@@ -259,17 +273,18 @@ function POModal({ onClose }: { onClose: () => void }) {
             {items.map((item, i) => (
               <div key={i} className="grid grid-cols-1 sm:grid-cols-12 gap-2 mb-2">
                 <POProductPicker products={products} value={item.product_id} onSelect={(id) => selectProduct(i, id)} />
-                <input type="number" min="0" step="any" inputMode="decimal" value={item.quantity} onChange={(e) => updateItem(i, 'quantity', +e.target.value)} placeholder="0" className="sm:col-span-3 border border-gray-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-amber-500" />
+                {/* Selected on focus, so typing 10 over the 0 gives 10, not 010. */}
+                <input type="number" min="0" step="any" inputMode="decimal" value={item.quantity} onFocus={(e) => e.target.select()} onChange={(e) => updateItem(i, 'quantity', +e.target.value)} placeholder="0" className="sm:col-span-3 border border-gray-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-amber-500" />
                 <div className="sm:col-span-3 relative">
                   <span className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400 text-sm pointer-events-none">{activeCurrency?.symbol ?? '$'}</span>
-                  <input type="number" step="0.01" min="0" value={item.unit_cost} onChange={(e) => updateItem(i, 'unit_cost', +e.target.value)} placeholder="0.00" className="w-full border border-gray-300 rounded-lg pl-6 pr-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-amber-500" />
+                  <input type="number" step="any" min="0" inputMode="decimal" value={item.unit_cost} onFocus={(e) => e.target.select()} onChange={(e) => updateItem(i, 'unit_cost', +e.target.value)} placeholder="0.00" className="w-full border border-gray-300 rounded-lg pl-6 pr-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-amber-500" />
                 </div>
                 <button type="button" onClick={() => removeItem(i)} className="sm:col-span-1 flex items-center justify-center text-red-400 hover:text-red-600" title="Remove item"><X size={14} /></button>
               </div>
             ))}
             <div className="flex items-center justify-between mt-3 pt-2 border-t border-gray-100">
               <span className="text-xs text-gray-400">{items.length} item{items.length !== 1 ? 's' : ''}</span>
-              <span className="text-sm font-semibold text-gray-700">Total: <span className="text-amber-600 text-base">{formatAmount(total)}</span></span>
+              <span className="text-sm font-semibold text-gray-700">Total: <span className="text-amber-600 text-base">{formatAmount(totalUsd)}</span></span>
             </div>
           </div>
           <div><label className="text-sm font-medium text-gray-700">Notes</label><textarea {...register('notes')} rows={2} className="mt-1 w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-amber-500 resize-none" /></div>
@@ -285,8 +300,12 @@ function POModal({ onClose }: { onClose: () => void }) {
   );
 }
 
-/** Builds and downloads a print-ready PDF of a purchase order (letterhead, items table, totals, sign-off block). */
-function downloadPurchaseOrderPdf(po: any, companyName: string, currencySymbol: string, logo?: string) {
+/**
+ * Builds and downloads a print-ready PDF of a purchase order (letterhead, items
+ * table, totals, sign-off block). `money` turns a stored (USD) amount into the
+ * printed one, in the currency the user has chosen: the store's format.
+ */
+function downloadPurchaseOrderPdf(po: any, companyName: string, money: (usd: number) => string, logo?: string) {
   const doc = new jsPDF({ orientation: 'portrait', unit: 'pt', format: 'a4' });
   const pageWidth = doc.internal.pageSize.getWidth();
   const margin = 40;
@@ -297,8 +316,8 @@ function downloadPurchaseOrderPdf(po: any, companyName: string, currencySymbol: 
     it.product?.description ? `${it.product?.name ?? ''}\n${it.product.description}` : (it.product?.name ?? ''),
     it.product?.sku ?? '',
     it.quantity,
-    `${currencySymbol}${Number(it.unit_cost).toFixed(2)}`,
-    `${currencySymbol}${Number(it.subtotal).toFixed(2)}`,
+    money(Number(it.unit_cost)),
+    money(Number(it.subtotal)),
   ]);
 
   autoTable(doc, {
@@ -374,7 +393,7 @@ function downloadPurchaseOrderPdf(po: any, companyName: string, currencySymbol: 
   doc.setTextColor(30, 41, 59);
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(11);
-  doc.text(`Total: ${currencySymbol}${Number(po.total ?? 0).toFixed(2)}`, pageWidth - margin, y, { align: 'right' });
+  doc.text(`Total: ${money(Number(po.total ?? 0))}`, pageWidth - margin, y, { align: 'right' });
 
   if (po.notes) {
     y += 22;
@@ -405,7 +424,8 @@ function downloadPurchaseOrderPdf(po: any, companyName: string, currencySymbol: 
 
 function GoodsReceiptModal({ po, onClose }: { po: any; onClose: () => void }) {
   const qc = useQueryClient();
-  const { format: formatAmount, activeCurrency } = useCurrencyStore();
+  const { format: formatAmount, activeCurrency, toUsd } = useCurrencyStore();
+  const rate = activeCurrency?.exchange_rate || 1;
   const [receivedDate, setReceivedDate] = useState(format(new Date(), 'yyyy-MM-dd'));
   const [notes, setNotes] = useState('');
   const [invoiceNumber, setInvoiceNumber] = useState('');
@@ -423,7 +443,8 @@ function GoodsReceiptModal({ po, onClose }: { po: any; onClose: () => void }) {
         ordered_qty: Number(it.quantity),
         already_received: Number(it.received_quantity ?? 0),
         quantity: outstanding,
-        unit_cost: Number(it.unit_cost),
+        // In the user's currency, as typed; back to USD on save.
+        unit_cost: inCurrency(it.unit_cost, rate),
         is_bulk: false,
         batch_number: '',
         expiry_date: '',
@@ -441,7 +462,7 @@ function GoodsReceiptModal({ po, onClose }: { po: any; onClose: () => void }) {
         notes: notes || undefined,
         invoice_number: invoiceNumber || undefined,
         invoice_date: invoiceDate || undefined,
-        invoice_amount: invoiceAmount ? Number(invoiceAmount) : undefined,
+        invoice_amount: invoiceAmount ? toUsd(Number(invoiceAmount)) : undefined,
         items: lines
           .filter((l) => l.quantity > 0)
           .map((l) => ({
@@ -450,7 +471,7 @@ function GoodsReceiptModal({ po, onClose }: { po: any; onClose: () => void }) {
             product_variant_id: l.product_variant_id || undefined,
             quantity: l.quantity,
             is_bulk: l.is_bulk,
-            unit_cost: l.unit_cost,
+            unit_cost: toUsd(l.unit_cost),
             batch_number: l.batch_number || undefined,
             expiry_date: l.expiry_date || undefined,
           })),
@@ -488,7 +509,7 @@ function GoodsReceiptModal({ po, onClose }: { po: any; onClose: () => void }) {
     mutation.mutate();
   };
 
-  const total = lines.reduce((s, l) => s + l.quantity * l.unit_cost, 0);
+  const totalUsd = toUsd(lines.reduce((s, l) => s + l.quantity * l.unit_cost, 0));
 
   return (
     <div className="fixed inset-0 z-[70] flex items-center justify-center bg-black/60 p-4">
@@ -521,7 +542,7 @@ function GoodsReceiptModal({ po, onClose }: { po: any; onClose: () => void }) {
                 <input type="date" value={invoiceDate} onChange={(e) => setInvoiceDate(e.target.value)} className="mt-1 w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500" />
               </div>
               <div>
-                <label className="text-xs font-medium text-gray-600">Invoice Amount</label>
+                <label className="text-xs font-medium text-gray-600">Invoice Amount ({activeCurrency?.symbol ?? '$'})</label>
                 <input type="number" step="0.01" min="0" value={invoiceAmount} onChange={(e) => setInvoiceAmount(e.target.value)} className="mt-1 w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500" placeholder="0.00" />
               </div>
             </div>
@@ -536,7 +557,7 @@ function GoodsReceiptModal({ po, onClose }: { po: any; onClose: () => void }) {
                 <th className="px-3 py-2 text-right text-xs text-gray-500">Received</th>
                 <th className="px-3 py-2 text-right text-xs text-gray-500 w-24">Receiving</th>
                 <th className="px-3 py-2 text-center text-xs text-gray-500 w-36">Received As</th>
-                <th className="px-3 py-2 text-right text-xs text-gray-500 w-28">Unit Cost</th>
+                <th className="px-3 py-2 text-right text-xs text-gray-500 w-28">Unit Cost ({activeCurrency?.symbol ?? '$'})</th>
                 <th className="px-3 py-2 text-left text-xs text-gray-500 w-28">Batch #</th>
                 <th className="px-3 py-2 text-left text-xs text-gray-500 w-36">Expiry</th>
               </tr></thead>
@@ -568,7 +589,7 @@ function GoodsReceiptModal({ po, onClose }: { po: any; onClose: () => void }) {
                       </div>
                     </td>
                     <td className="px-3 py-2">
-                      <input type="number" step="0.01" min="0" value={l.unit_cost} onChange={(e) => updateLine(i, 'unit_cost', +e.target.value)} className="w-full text-right border border-gray-200 rounded-lg px-2 py-1 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500" />
+                      <input type="number" step="any" min="0" inputMode="decimal" value={l.unit_cost} onFocus={(e) => e.target.select()} onChange={(e) => updateLine(i, 'unit_cost', +e.target.value)} className="w-full text-right border border-gray-200 rounded-lg px-2 py-1 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500" />
                     </td>
                     <td className="px-3 py-2">
                       <input value={l.batch_number} onChange={(e) => updateLine(i, 'batch_number', e.target.value)} className="w-full border border-gray-200 rounded-lg px-2 py-1 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500" />
@@ -584,7 +605,7 @@ function GoodsReceiptModal({ po, onClose }: { po: any; onClose: () => void }) {
           </div>
 
           <div className="flex justify-between text-base font-bold border-t pt-3">
-            <span>Receiving Total</span><span className="text-emerald-600">{formatAmount(total)}</span>
+            <span>Receiving Total</span><span className="text-emerald-600">{formatAmount(totalUsd)}</span>
           </div>
           <p className="text-xs text-gray-400">Currency: {activeCurrency?.symbol ?? '$'}. Stock will be added to {po.warehouse?.name ?? 'the PO warehouse'} on save.</p>
           <p className="text-xs text-amber-600">Lines marked "Bulk" arrive as sealed cases and will show up under Production → Break Bulk / Cases, waiting to be broken into individual units.</p>
@@ -606,7 +627,7 @@ function GoodsReceiptModal({ po, onClose }: { po: any; onClose: () => void }) {
 }
 
 function PODetailModal({ id, onClose, onReceive }: { id: number; onClose: () => void; onReceive: (po: any) => void }) {
-  const { format: formatAmount, activeCurrency } = useCurrencyStore();
+  const { format: formatAmount } = useCurrencyStore();
   const { data: storeSettings } = useQuery({
     queryKey: ['settings'],
     queryFn: () => settingsApi.get().then((r) => r.data?.data || {}),
@@ -626,7 +647,7 @@ function PODetailModal({ id, onClose, onReceive }: { id: number; onClose: () => 
             {po && (
               <button
                 type="button"
-                onClick={() => downloadPurchaseOrderPdf(po, storeSettings?.company_name || 'Core POS', activeCurrency?.symbol ?? '$', companyLogo(storeSettings))}
+                onClick={() => downloadPurchaseOrderPdf(po, storeSettings?.company_name || 'Core POS', formatAmount, companyLogo(storeSettings))}
                 className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-gray-700 bg-gray-50 hover:bg-gray-100 rounded-md border border-gray-200 transition-colors"
               >
                 <Printer size={13} /> Print PDF

@@ -111,6 +111,36 @@ class PurchaseOrderListTest extends TestCase
         $this->assertSame([], $found('gwanda', '&status=received'));
     }
 
+    /**
+     * An order typed in Rands reaches the server in USD (R10 at R17 to the
+     * dollar is $0.5882...), and must still come back as R10 a unit and
+     * R1,680 for 168, not R10.03 and R1,685.04 as it did at 2 decimals.
+     */
+    public function test_an_order_typed_in_another_currency_keeps_its_value(): void
+    {
+        $rate = 17;
+        $supplier = Supplier::firstOrCreate(['name' => 'Dragon Wholesale']);
+        $id = $this->actingAs($this->admin)->postJson('/api/purchase-orders', [
+            'supplier_id' => $supplier->id, 'branch_id' => $this->branch->id, 'warehouse_id' => $this->store->id,
+            'order_date' => '2026-12-13', 'items' => [['product_id' => $this->soap->id, 'quantity' => 168, 'unit_cost' => 10 / $rate]],
+        ])->assertCreated()->json('data.id');
+
+        $po = $this->actingAs($this->admin)->getJson("/api/purchase-orders/{$id}")->assertOk()->json('data');
+        $this->assertSame('10.00', number_format($po['items'][0]['unit_cost'] * $rate, 2));
+        $this->assertSame('1680.00', number_format($po['items'][0]['subtotal'] * $rate, 2, '.', ''));
+        $this->assertSame('1680.00', number_format($po['total'] * $rate, 2, '.', ''));
+
+        $this->actingAs($this->admin)->postJson("/api/purchase-orders/{$id}/approve")->assertOk();
+        $this->actingAs($this->admin)->postJson("/api/purchase-orders/{$id}/receive", [
+            'received_date' => '2026-12-14', 'invoice_amount' => 1680 / $rate,
+            'items' => [['purchase_order_item_id' => $po['items'][0]['id'], 'product_id' => $this->soap->id, 'quantity' => 168, 'unit_cost' => 10 / $rate]],
+        ])->assertCreated();
+
+        $receipt = $this->actingAs($this->admin)->getJson("/api/purchase-orders/{$id}")->json('data.goods_receipts.0');
+        $this->assertSame('10.00', number_format($receipt['items'][0]['unit_cost'] * $rate, 2));
+        $this->assertSame('1680.00', number_format($receipt['invoice_amount'] * $rate, 2, '.', ''));
+    }
+
     public function test_only_someone_who_manages_orders_at_its_branch_can_delete_it(): void
     {
         $po = $this->order();

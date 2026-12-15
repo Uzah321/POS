@@ -55,7 +55,7 @@ class StockTransferController extends BaseApiController
                 'to_warehouse_id'   => $toWarehouse->id,
                 'created_by'        => $request->user()->id,
                 'status'            => 'pending',
-                'transfer_date'     => now()->toDateString(),
+                'transfer_date'     => \App\Support\ShopTime::today(),
                 'notes'             => $data['notes'] ?? null,
             ]);
 

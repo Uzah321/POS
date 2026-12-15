@@ -70,7 +70,7 @@ class SaleController extends BaseApiController
                 ->when($request->current_shift, function ($q) use ($request) {
                     $user       = $request->user();
                     $lastShift  = ShiftEnd::where('user_id', $user->id)->latest()->first();
-                    $shiftStart = $lastShift ? $lastShift->shift_end : now()->startOfDay();
+                    $shiftStart = $lastShift ? $lastShift->shift_end : \App\Support\ShopTime::dayStart(\App\Support\ShopTime::today());
                     return $q->where('created_at', '>=', $shiftStart);
                 });
         };

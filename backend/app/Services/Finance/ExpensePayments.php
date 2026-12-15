@@ -121,7 +121,7 @@ class ExpensePayments
         }
         $at = $expense->paid_at;
         $inClosedDay = EndOfDay::where('branch_id', $expense->branch_id)
-            ->whereDate('report_date', $at->toDateString())
+            ->whereDate('report_date', \App\Support\ShopTime::local($at)->toDateString())
             ->where('created_at', '>=', $at)
             ->exists();
         $inCashUp = $expense->drawer_user_id && ShiftEnd::where('user_id', $expense->drawer_user_id)

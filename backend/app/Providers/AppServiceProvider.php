@@ -3,6 +3,8 @@
 namespace App\Providers;
 
 use Illuminate\Support\ServiceProvider;
+use Illuminate\Database\Query\Builder as QueryBuilder;
+use App\Support\ShopTime;
 use Illuminate\Support\Facades\Gate;
 use App\Observers\AuditObserver;
 use App\Models\{
@@ -23,6 +25,16 @@ class AppServiceProvider extends ServiceProvider
     public function boot(): void
     {
         $this->guardDatabaseConnection();
+
+        // Rows whose UTC time falls on the shop's days $from to $to ('Y-m-d',
+        // both included; null leaves that end open). For times only — a plain
+        // date column (paid_on, report_date) is already the shop's day.
+        QueryBuilder::macro('whereShopDays', function (string $column, ?string $from, ?string $to) {
+            /** @var QueryBuilder $this */
+            return $this
+                ->when($from, fn ($q) => $q->where($column, '>=', ShopTime::dayStart($from)))
+                ->when($to, fn ($q) => $q->where($column, '<', ShopTime::dayOver($to)));
+        });
 
         // Admin always passes every permission check, full stop. Spatie has no
         // built-in super-admin bypass — without this, admin only has whatever

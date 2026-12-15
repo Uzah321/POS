@@ -91,7 +91,7 @@ class ReportController extends BaseApiController
             ->join('sales', 'sales.id', '=', 'refunds.sale_id')
             ->where('refunds.status', 'completed')
             ->when($businessType, fn($q) => $this->scopeSalesToBusinessType($q, $businessType, 'sales'))
-            ->whereBetween(DB::raw('DATE(refunds.completed_at)'), [$from, $to]);
+            ->whereShopDays('refunds.completed_at', $from, $to);
     }
 
     public function dashboard(Request $request): \Illuminate\Http\JsonResponse
@@ -108,26 +108,29 @@ class ReportController extends BaseApiController
             // Plain >= / < range bounds (not whereDate()/DATE()) so Postgres can use the
             // sales_status_completed_at_index / sales_status_branch_completed_at_index
             // range portion instead of scanning every historical row for the status.
-            $todayStart = now()->startOfDay();
-            $todayEnd = now()->endOfDay();
-            $monthStart = now()->startOfMonth();
+            // The shop's own day and month, so today starts again at its midnight.
+            $today = ShopTime::today();
+            $monthFrom = ShopTime::now()->startOfMonth()->toDateString();
+            $trendFrom = ShopTime::now()->subDays(30)->toDateString();
+            $shopDay = ShopTime::dateSql('completed_at');
+            $refundDay = ShopTime::dateSql('refunds.completed_at');
 
             $todaySales = Sale::revenueCounted()
                 ->when($branchId, fn($q) => $q->where('branch_id', $branchId))
                 ->when($businessType, fn($q) => $this->scopeSalesToBusinessType($q, $businessType))
-                ->whereBetween('completed_at', [$todayStart, $todayEnd])
+                ->whereShopDays('completed_at', $today, $today)
                 ->get(['total']);
 
             $monthSales = Sale::revenueCounted()
                 ->when($branchId, fn($q) => $q->where('branch_id', $branchId))
                 ->when($businessType, fn($q) => $this->scopeSalesToBusinessType($q, $businessType))
-                ->where('completed_at', '>=', $monthStart)
+                ->whereShopDays('completed_at', $monthFrom, $today)
                 ->get(['total']);
 
             $monthCustomers = Sale::revenueCounted()
                 ->when($branchId, fn($q) => $q->where('branch_id', $branchId))
                 ->when($businessType, fn($q) => $this->scopeSalesToBusinessType($q, $businessType))
-                ->where('completed_at', '>=', $monthStart)
+                ->whereShopDays('completed_at', $monthFrom, $today)
                 ->whereNotNull('customer_id')
                 ->distinct('customer_id')
                 ->count('customer_id');
@@ -180,18 +183,18 @@ class ReportController extends BaseApiController
             // covered by the model's decimal casts), so they must be cast explicitly here —
             // otherwise the frontend's `typeof x === 'number'` currency check silently zeroes them.
             // Each day's refunds come off that day's sales, as they do for today's figure below.
-            $trendRefunds = $this->refundLinesQuery($businessType, now()->subDays(30)->toDateString(), $todayEnd->toDateString())
+            $trendRefunds = $this->refundLinesQuery($businessType, $trendFrom, $today)
                 ->when($branchId, fn($q) => $q->where('sales.branch_id', $branchId))
-                ->groupBy(DB::raw('DATE(refunds.completed_at)'))
-                ->selectRaw('DATE(refunds.completed_at) as date, COALESCE(SUM(refund_items.amount), 0) as amount')
+                ->groupByRaw($refundDay)
+                ->selectRaw($refundDay . ' as date, COALESCE(SUM(refund_items.amount), 0) as amount')
                 ->pluck('amount', 'date');
 
             $salesTrend = Sale::revenueCounted()
                 ->when($branchId, fn($q) => $q->where('branch_id', $branchId))
                 ->when($businessType, fn($q) => $this->scopeSalesToBusinessType($q, $businessType))
-                ->where('completed_at', '>=', now()->subDays(30))
-                ->groupBy(DB::raw('DATE(completed_at)'))
-                ->selectRaw('DATE(completed_at) as date, SUM(total) as revenue, COUNT(*) as transactions')
+                ->whereShopDays('completed_at', $trendFrom, $today)
+                ->groupByRaw($shopDay)
+                ->selectRaw($shopDay . ' as date, SUM(total) as revenue, COUNT(*) as transactions')
                 ->orderBy('date')
                 ->get()
                 ->map(fn($row) => [
@@ -208,7 +211,7 @@ class ReportController extends BaseApiController
                     $q->whereIn('status', Sale::REVENUE_STATUSES)
                       ->when($branchId, fn($sq) => $sq->where('branch_id', $branchId))
                       ->when($businessType, fn($sq) => $this->scopeSalesToBusinessType($sq, $businessType))
-                      ->whereBetween('completed_at', [$todayStart, $todayEnd])
+                      ->whereShopDays('completed_at', $today, $today)
                 )
                 ->groupBy('product_id')
                 ->selectRaw('product_id, SUM(quantity) as total_qty, SUM(total) as total_revenue')
@@ -230,7 +233,7 @@ class ReportController extends BaseApiController
                 ->whereIn('sales.status', Sale::REVENUE_STATUSES)
                 ->when($branchId, fn($q) => $q->where('sales.branch_id', $branchId))
                 ->when($businessType, fn($q) => $this->scopeSalesToBusinessType($q, $businessType, 'sales'))
-                ->whereBetween('sales.completed_at', [$todayStart, $todayEnd])
+                ->whereShopDays('sales.completed_at', $today, $today)
                 ->groupBy('sale_payments.method')
                 ->selectRaw('sale_payments.method, SUM(sale_payments.amount) as total')
                 ->get()
@@ -241,10 +244,10 @@ class ReportController extends BaseApiController
 
             // Sales are what customers paid less what was refunded to them (by refund
             // date); `net` then also takes off expenses, paid salaries and rent paid.
-            $todayCosts = OperatingCosts::forPeriod($branchId, $todayStart->toDateString(), $todayEnd->toDateString());
-            $monthCosts = OperatingCosts::forPeriod($branchId, $monthStart->toDateString(), $todayEnd->toDateString());
-            $todayRefunds = $this->refundsFor($branchId, $businessType, $todayStart->toDateString(), $todayEnd->toDateString());
-            $monthRefunds = $this->refundsFor($branchId, $businessType, $monthStart->toDateString(), $todayEnd->toDateString());
+            $todayCosts = OperatingCosts::forPeriod($branchId, $today, $today);
+            $monthCosts = OperatingCosts::forPeriod($branchId, $monthFrom, $today);
+            $todayRefunds = $this->refundsFor($branchId, $businessType, $today, $today);
+            $monthRefunds = $this->refundsFor($branchId, $businessType, $monthFrom, $today);
             $todayRevenue = $todaySales->sum('total') - $todayRefunds['amount'];
             $monthRevenue = $monthSales->sum('total') - $monthRefunds['amount'];
 
@@ -288,7 +291,7 @@ class ReportController extends BaseApiController
 
     /**
      * The dashboard's Sales Trend over any range, by day, week (Monday to
-     * Sunday) or month. Days are the shop's own (ShopTime), so a sale at
+     * Sunday) or month, or one day (`from`) by the hour. Days are the shop's own (ShopTime), so a sale at
      * 1am counts on the day it was made, not on the UTC one before. Each
      * period is what customers paid less what was refunded in it, as on the
      * dashboard; periods with no sales are there as 0, so the chart doesn't
@@ -299,7 +302,7 @@ class ReportController extends BaseApiController
         $data = $request->validate([
             'from'  => 'required|date_format:Y-m-d',
             'to'    => 'required|date_format:Y-m-d|after_or_equal:from',
-            'group' => 'nullable|in:day,week,month',
+            'group' => 'nullable|in:hour,day,week,month',
         ]);
         $zone = ShopTime::zone();
         $from = \Illuminate\Support\Carbon::parse($data['from'], $zone)->startOfDay();
@@ -310,9 +313,17 @@ class ReportController extends BaseApiController
         $group = $data['group'] ?? 'day';
         $branchId = $this->effectiveBranchId($request);
         $businessType = $this->effectiveBusinessType($request);
+        if ($group === 'hour') {
+            return $this->success([
+                'group' => 'hour',
+                'from' => $from->toDateString(),
+                'to' => $from->toDateString(),
+                'points' => $this->salesByHour($branchId, $businessType, $from->toDateString()),
+            ]);
+        }
         $start = $from->copy()->utc();
         $end = $to->copy()->endOfDay()->utc();
-        $day = fn (string $column) => $this->shopDateSql($column, $from->utcOffset());
+        $day = fn (string $column) => ShopTime::dateSql($column, $from->utcOffset());
 
         $sales = Sale::revenueCounted()
             ->when($branchId, fn($q) => $q->where('branch_id', $branchId))
@@ -359,19 +370,39 @@ class ReportController extends BaseApiController
     }
 
     /**
-     * SQL for the shop's calendar date of a UTC timestamp column, $offsetMinutes
-     * ahead of UTC (Harare: 120, all year). The integer is built into the SQL
-     * because it's grouped on as well as selected.
+     * One shop day hour by hour, all 24 of them: what customers paid less what
+     * was refunded in the hour, so the hours add up to the day on the trend.
+     *
+     * @return list<array{date: string, end: string, hour: int, revenue: float, transactions: int}>
      */
-    private function shopDateSql(string $column, int $offsetMinutes): string
+    private function salesByHour(?int $branchId, ?string $businessType, string $date): array
     {
-        $minutes = (int) $offsetMinutes;
-        return match (DB::connection()->getDriverName()) {
-            'pgsql'            => "DATE({$column} + INTERVAL '{$minutes} minutes')",
-            'mysql', 'mariadb' => "DATE(DATE_ADD({$column}, INTERVAL {$minutes} MINUTE))",
-            'sqlsrv'           => "CAST(DATEADD(minute, {$minutes}, {$column}) AS date)",
-            default            => "DATE({$column}, '" . ($minutes >= 0 ? '+' : '') . "{$minutes} minutes')",
-        };
+        $points = array_map(
+            fn (int $hour) => ['date' => $date, 'end' => $date, 'hour' => $hour, 'revenue' => 0.0, 'transactions' => 0],
+            range(0, 23),
+        );
+
+        $sales = Sale::revenueCounted()
+            ->when($branchId, fn($q) => $q->where('branch_id', $branchId))
+            ->when($businessType, fn($q) => $this->scopeSalesToBusinessType($q, $businessType))
+            ->whereShopDays('completed_at', $date, $date)
+            ->get(['total', 'completed_at']);
+        foreach ($sales as $sale) {
+            $hour = ShopTime::local($sale->completed_at)->hour;
+            $points[$hour]['revenue'] += (float) $sale->total;
+            $points[$hour]['transactions']++;
+        }
+
+        $refunds = $this->refundLinesQuery($businessType, $date, $date)
+            ->when($branchId, fn($q) => $q->where('sales.branch_id', $branchId))
+            ->get(['refund_items.amount', 'refunds.completed_at']);
+        foreach ($refunds as $refund) {
+            // A raw row: the UTC time as text.
+            $at = \Illuminate\Support\Carbon::parse($refund->completed_at, 'UTC');
+            $points[ShopTime::local($at)->hour]['revenue'] -= (float) $refund->amount;
+        }
+
+        return array_map(fn($p) => [...$p, 'revenue' => round($p['revenue'], 2)], $points);
     }
 
     public function salesReport(Request $request): \Illuminate\Http\JsonResponse
@@ -388,8 +419,7 @@ class ReportController extends BaseApiController
             ->when($branchId, fn($q) => $q->where('branch_id', $branchId))
             ->when($businessType, fn($q) => $this->scopeSalesToBusinessType($q, $businessType))
             ->when($request->cashier_id, fn($q) => $q->where('user_id', $request->cashier_id))
-            ->whereDate('completed_at', '>=', $request->date_from)
-            ->whereDate('completed_at', '<=', $request->date_to);
+            ->whereShopDays('completed_at', $request->date_from, $request->date_to);
 
         $sales    = $query->latest('completed_at')->paginate($request->per_page ?? 50);
         // Query-builder ->sum()/->count() aggregates come back from Postgres as
@@ -401,15 +431,14 @@ class ReportController extends BaseApiController
             'total_discount'    => (float) $query->sum('discount_amount'),
             'total_tax'         => (float) $query->sum('tax_amount'),
             'total_refunds'     => (float) DB::table('refunds')->where('status', 'completed')
-                ->when($request->date_from, fn($q) => $q->whereDate('created_at', '>=', $request->date_from))
-                ->when($request->date_to, fn($q) => $q->whereDate('created_at', '<=', $request->date_to))
+                ->whereShopDays('created_at', $request->date_from, $request->date_to)
                 ->sum('amount'),
         ];
 
         $dailyBreakdown = (clone $query)
             ->reorder()
-            ->selectRaw('DATE(completed_at) as date, COUNT(*) as transactions, SUM(total) as revenue')
-            ->groupBy(DB::raw('DATE(completed_at)'))
+            ->selectRaw(ShopTime::dateSql('completed_at') . ' as date, COUNT(*) as transactions, SUM(total) as revenue')
+            ->groupByRaw(ShopTime::dateSql('completed_at'))
             ->orderBy('date')
             ->get()
             ->map(fn($row) => [
@@ -549,8 +578,7 @@ class ReportController extends BaseApiController
         $sales = Sale::revenueCounted()
             ->when($branchId, fn($q) => $q->where('branch_id', $branchId))
             ->when($businessType, fn($q) => $this->scopeSalesToBusinessType($q, $businessType))
-            ->whereDate('completed_at', '>=', $request->date_from)
-            ->whereDate('completed_at', '<=', $request->date_to)
+            ->whereShopDays('completed_at', $request->date_from, $request->date_to)
             ->get(['id', 'total']);
 
         $revenue = (float) $sales->sum('total');
@@ -581,14 +609,14 @@ class ReportController extends BaseApiController
     /** GET /reports/daily */
     public function dailyReport(Request $request): \Illuminate\Http\JsonResponse
     {
-        $date     = $request->date ?? now()->toDateString();
+        $date     = $request->date ?? ShopTime::today();
         $branchId = $this->effectiveBranchId($request);
         $businessType = $this->effectiveBusinessType($request);
 
         $sales = Sale::revenueCounted()
             ->when($branchId, fn($q) => $q->where('branch_id', $branchId))
             ->when($businessType, fn($q) => $this->scopeSalesToBusinessType($q, $businessType))
-            ->whereDate('completed_at', $date)
+            ->whereShopDays('completed_at', $date, $date)
             ->with('payments', 'cashier:id,name,username', 'items')
             ->get();
 
@@ -624,7 +652,7 @@ class ReportController extends BaseApiController
 
         $shiftEnds = ShiftEnd::with('user:id,name,username')
             ->when($branchId, fn($q) => $q->where('branch_id', $branchId))
-            ->whereDate('shift_end', $date)->get();
+            ->whereShopDays('shift_end', $date, $date)->get();
 
         $totalRevenue = $sales->sum('total');
         $grossProfit  = $totalRevenue - $refunds['amount'] - $cogs;
@@ -655,7 +683,7 @@ class ReportController extends BaseApiController
     /** GET /reports/monthly */
     public function monthlyReport(Request $request): \Illuminate\Http\JsonResponse
     {
-        $month    = $request->month ?? now()->format('Y-m');
+        $month    = $request->month ?? ShopTime::now()->format('Y-m');
         $branchId = $this->effectiveBranchId($request);
         $businessType = $this->effectiveBusinessType($request);
         [$year, $mon] = explode('-', $month);
@@ -665,7 +693,7 @@ class ReportController extends BaseApiController
         $sales = Sale::revenueCounted()
             ->when($branchId, fn($q) => $q->where('branch_id', $branchId))
             ->when($businessType, fn($q) => $this->scopeSalesToBusinessType($q, $businessType))
-            ->whereBetween(DB::raw('DATE(completed_at)'), [$from, $to])
+            ->whereShopDays('completed_at', $from, $to)
             ->with('payments', 'cashier:id,name,username')
             ->get();
 
@@ -674,7 +702,7 @@ class ReportController extends BaseApiController
 
         $cogs = $this->calculateCogs($sales->pluck('id')) - $refunds['cost'];
 
-        $dailyBreakdown = $sales->groupBy(fn($s) => substr($s->completed_at, 0, 10))
+        $dailyBreakdown = $sales->groupBy(fn($s) => ShopTime::local($s->completed_at)->toDateString())
             ->map(fn($g, $d) => ['date' => $d, 'transactions' => $g->count(), 'revenue' => $g->sum('total')])
             ->values()->sortBy('date')->values();
 
@@ -740,8 +768,7 @@ class ReportController extends BaseApiController
             ->whereNotNull('scale_id')
             ->whereHas('sale', fn ($q) => $q->revenueCounted()
                 ->when($branchId, fn ($sq) => $sq->where('branch_id', $branchId))
-                ->whereDate('completed_at', '>=', $request->date_from)
-                ->whereDate('completed_at', '<=', $request->date_to));
+                ->whereShopDays('completed_at', $request->date_from, $request->date_to));
 
         $perScale = (clone $baseQuery)
             ->when($request->scale_id, fn ($q) => $q->where('scale_id', $request->scale_id))
@@ -798,8 +825,8 @@ class ReportController extends BaseApiController
         $categoryId = $request->category_id;
         $branchId = $this->effectiveBranchId($request);
         $businessType = $this->effectiveBusinessType($request);
-        $from = $request->date_from ?? $request->from ?? now()->subDays(30)->toDateString();
-        $to   = $request->date_to ?? $request->to ?? now()->toDateString();
+        $from = $request->date_from ?? $request->from ?? ShopTime::now()->subDays(30)->toDateString();
+        $to   = $request->date_to ?? $request->to ?? ShopTime::today();
 
         $products = Product::with([
                 'category:id,name',
@@ -819,7 +846,7 @@ class ReportController extends BaseApiController
                   ->when($branchId, fn($sq) => $sq->where('branch_id', $branchId))
                   ->when($businessType, fn($sq) => $this->scopeSalesToBusinessType($sq, $businessType))
                   ->when($warehouseId, fn($sq) => $sq->where('warehouse_id', $warehouseId))
-                  ->whereBetween(DB::raw('DATE(completed_at)'), [$from, $to]))
+                  ->whereShopDays('completed_at', $from, $to))
             ->groupBy('product_id')
             ->selectRaw('product_id, SUM(quantity) as units_sold, SUM(total) as revenue')
             ->get()
@@ -877,7 +904,7 @@ class ReportController extends BaseApiController
     /** GET /reports/daily/pdf */
     public function dailyPdf(Request $request)
     {
-        $date = $request->date ?? now()->toDateString();
+        $date = $request->date ?? ShopTime::today();
         $data = json_decode($this->dailyReport($request)->getContent(), true)['data'] ?? [];
         $pdf  = Pdf::loadView('reports.daily', compact('data', 'date'))->setPaper('a4');
         return $pdf->download("daily-report-{$date}.pdf");
@@ -886,7 +913,7 @@ class ReportController extends BaseApiController
     /** GET /reports/monthly/pdf */
     public function monthlyPdf(Request $request)
     {
-        $month = $request->month ?? now()->format('Y-m');
+        $month = $request->month ?? ShopTime::now()->format('Y-m');
         $data  = json_decode($this->monthlyReport($request)->getContent(), true)['data'] ?? [];
         $pdf   = Pdf::loadView('reports.monthly', compact('data', 'month'))->setPaper('a4');
         return $pdf->download("monthly-report-{$month}.pdf");
@@ -910,8 +937,7 @@ class ReportController extends BaseApiController
             ->whereIn('sales.status', Sale::REVENUE_STATUSES)
             ->when($branchId, fn($q) => $q->where('sales.branch_id', $branchId))
             ->when($businessType, fn($q) => $this->scopeSalesToBusinessType($q, $businessType, 'sales'))
-            ->whereDate('sales.completed_at', '>=', $request->date_from)
-            ->whereDate('sales.completed_at', '<=', $request->date_to)
+            ->whereShopDays('sales.completed_at', $request->date_from, $request->date_to)
             ->groupBy('products.category_id', 'categories.name')
             ->selectRaw('products.category_id, categories.name, COUNT(DISTINCT sales.id) as transactions, SUM(sale_items.quantity) as units, SUM(sale_items.total) as revenue, SUM(sale_items.quantity * sale_items.cost_price) as cost')
             ->get();
@@ -953,8 +979,7 @@ class ReportController extends BaseApiController
             ->whereIn('sales.status', Sale::REVENUE_STATUSES)
             ->when($branchId, fn($q) => $q->where('sales.branch_id', $branchId))
             ->when($businessType, fn($q) => $this->scopeSalesToBusinessType($q, $businessType, 'sales'))
-            ->whereDate('sales.completed_at', '>=', $request->date_from)
-            ->whereDate('sales.completed_at', '<=', $request->date_to)
+            ->whereShopDays('sales.completed_at', $request->date_from, $request->date_to)
             ->groupBy('sales.user_id', 'users.name')
             ->selectRaw('sales.user_id, users.name, COUNT(*) as transactions, SUM(sales.total) as revenue, AVG(sales.total) as avg_sale')
             ->get()
@@ -964,8 +989,7 @@ class ReportController extends BaseApiController
             ->where('status', 'voided')
             ->when($branchId, fn($q) => $q->where('branch_id', $branchId))
             ->when($businessType, fn($q) => $this->scopeSalesToBusinessType($q, $businessType))
-            ->whereDate('updated_at', '>=', $request->date_from)
-            ->whereDate('updated_at', '<=', $request->date_to)
+            ->whereShopDays('updated_at', $request->date_from, $request->date_to)
             ->groupBy('user_id')
             ->selectRaw('user_id, COUNT(*) as void_count')
             ->pluck('void_count', 'user_id');
@@ -975,8 +999,7 @@ class ReportController extends BaseApiController
             ->where('refunds.status', 'completed')
             ->when($branchId, fn($q) => $q->where('sales.branch_id', $branchId))
             ->when($businessType, fn($q) => $this->scopeSalesToBusinessType($q, $businessType, 'sales'))
-            ->whereDate('refunds.created_at', '>=', $request->date_from)
-            ->whereDate('refunds.created_at', '<=', $request->date_to)
+            ->whereShopDays('refunds.created_at', $request->date_from, $request->date_to)
             ->groupBy('refunds.user_id')
             ->selectRaw('refunds.user_id, COUNT(*) as refund_count, SUM(refunds.amount) as refund_amount')
             ->get()
@@ -984,8 +1007,7 @@ class ReportController extends BaseApiController
 
         $shiftEnds = DB::table('shift_ends')
             ->when($branchId, fn($q) => $q->where('branch_id', $branchId))
-            ->whereDate('shift_end', '>=', $request->date_from)
-            ->whereDate('shift_end', '<=', $request->date_to)
+            ->whereShopDays('shift_end', $request->date_from, $request->date_to)
             ->groupBy('user_id')
             ->selectRaw("user_id, COUNT(*) as shifts_closed, SUM(CASE WHEN status = 'pending' THEN 1 ELSE 0 END) as shifts_pending_approval")
             ->get()
@@ -1066,15 +1088,15 @@ class ReportController extends BaseApiController
         // branch's VAT/tax data instead of just their own.
         $branchId = $this->effectiveBranchId($request);
         $businessType = $this->effectiveBusinessType($request);
-        $from = $request->from ?? now()->startOfMonth()->toDateString();
-        $to   = $request->to   ?? now()->toDateString();
+        $from = $request->from ?? ShopTime::now()->startOfMonth()->toDateString();
+        $to   = $request->to   ?? ShopTime::today();
 
         $sales = Sale::revenueCounted()
             ->when($branchId, fn($q) => $q->where('branch_id', $branchId))
             ->when($businessType, fn($q) => $this->scopeSalesToBusinessType($q, $businessType))
-            ->whereBetween(DB::raw('DATE(completed_at)'), [$from, $to])
-            ->selectRaw('DATE(completed_at) as date, SUM(tax_amount) as vat_collected, SUM(total) as gross_total, COUNT(*) as sale_count')
-            ->groupByRaw('DATE(completed_at)')
+            ->whereShopDays('completed_at', $from, $to)
+            ->selectRaw(ShopTime::dateSql('completed_at') . ' as date, SUM(tax_amount) as vat_collected, SUM(total) as gross_total, COUNT(*) as sale_count')
+            ->groupByRaw(ShopTime::dateSql('completed_at'))
             ->orderBy('date')
             ->get()
             ->map(function ($row) {
@@ -1106,23 +1128,23 @@ class ReportController extends BaseApiController
         $businessType = $this->effectiveBusinessType($request);
 
         if ($period === 'monthly') {
-            $month = $request->month ?? now()->format('Y-m');
+            $month = $request->month ?? ShopTime::now()->format('Y-m');
             [$year, $mon] = explode('-', $month);
             $from = "{$year}-{$mon}-01";
             $to   = date('Y-m-t', strtotime($from));
         } elseif ($period === 'weekly') {
             // Previous 7 days (inclusive of the end date), not a calendar week.
-            $to   = $request->date_to   ?? $request->date ?? now()->toDateString();
+            $to   = $request->date_to   ?? $request->date ?? ShopTime::today();
             $from = $request->date_from ?? date('Y-m-d', strtotime($to . ' -6 days'));
         } else {
-            $from = $request->date_from ?? $request->date ?? now()->toDateString();
-            $to   = $request->date_to   ?? $request->date ?? now()->toDateString();
+            $from = $request->date_from ?? $request->date ?? ShopTime::today();
+            $to   = $request->date_to   ?? $request->date ?? ShopTime::today();
         }
 
         $sales = Sale::revenueCounted()
             ->when($branchId, fn($q) => $q->where('branch_id', $branchId))
             ->when($businessType, fn($q) => $this->scopeSalesToBusinessType($q, $businessType))
-            ->whereBetween(DB::raw('DATE(completed_at)'), [$from, $to])
+            ->whereShopDays('completed_at', $from, $to)
             ->get(['id', 'total', 'discount_amount', 'tax_amount', 'user_id', 'completed_at']);
 
         $costs   = OperatingCosts::forPeriod($branchId, $from, $to);
@@ -1137,7 +1159,7 @@ class ReportController extends BaseApiController
             ->whereIn('sales.status', Sale::REVENUE_STATUSES)
             ->when($branchId, fn($q) => $q->where('sales.branch_id', $branchId))
             ->when($businessType, fn($q) => $this->scopeSalesToBusinessType($q, $businessType, 'sales'))
-            ->whereBetween(DB::raw('DATE(sales.completed_at)'), [$from, $to])
+            ->whereShopDays('sales.completed_at', $from, $to)
             ->groupBy('sale_payments.method')
             ->selectRaw('sale_payments.method, SUM(sale_payments.amount) as total')
             ->get()
@@ -1149,7 +1171,7 @@ class ReportController extends BaseApiController
         $gpPercent   = $revenue > 0 ? round(($grossProfit / $revenue) * 100, 2) : 0;
 
         // Daily breakdown for charts
-        $dailyBreakdown = $sales->groupBy(fn($s) => substr($s->completed_at, 0, 10))
+        $dailyBreakdown = $sales->groupBy(fn($s) => ShopTime::local($s->completed_at)->toDateString())
             ->map(fn($g, $d) => ['date' => $d, 'transactions' => $g->count(), 'revenue' => $g->sum('total')])
             ->values()->sortBy('date')->values();
 
@@ -1189,8 +1211,8 @@ class ReportController extends BaseApiController
      */
     public function branchComparison(Request $request): \Illuminate\Http\JsonResponse
     {
-        $from = $request->date_from ?? now()->startOfMonth()->toDateString();
-        $to   = $request->date_to   ?? now()->toDateString();
+        $from = $request->date_from ?? ShopTime::now()->startOfMonth()->toDateString();
+        $to   = $request->date_to   ?? ShopTime::today();
 
         $costsByBranch   = OperatingCosts::byBranch($from, $to);
         $refundsByBranch = $this->refundsByBranch(null, $from, $to);
@@ -1198,7 +1220,7 @@ class ReportController extends BaseApiController
         $rows = Branch::orderBy('name')->get()->map(function (Branch $branch) use ($from, $to, $costsByBranch, $refundsByBranch) {
             $sales = Sale::revenueCounted()
                 ->where('branch_id', $branch->id)
-                ->whereBetween(DB::raw('DATE(completed_at)'), [$from, $to])
+                ->whereShopDays('completed_at', $from, $to)
                 ->get(['id', 'total']);
 
             $refunds = $refundsByBranch->get($branch->id, ['amount' => 0.0, 'cost' => 0.0]);
@@ -1243,14 +1265,14 @@ class ReportController extends BaseApiController
     /** GET /reports/daily/csv */
     public function dailyCsv(Request $request)
     {
-        $date     = $request->date ?? now()->toDateString();
+        $date     = $request->date ?? ShopTime::today();
         $branchId = $this->effectiveBranchId($request);
         $businessType = $this->effectiveBusinessType($request);
 
         $sales = Sale::revenueCounted()
             ->when($branchId, fn($q) => $q->where('branch_id', $branchId))
             ->when($businessType, fn($q) => $this->scopeSalesToBusinessType($q, $businessType))
-            ->whereDate('completed_at', $date)
+            ->whereShopDays('completed_at', $date, $date)
             ->with('cashier:id,name', 'items')
             ->get();
 
@@ -1286,7 +1308,7 @@ class ReportController extends BaseApiController
                 fputcsv($f, [
                     $s->reference,
                     $s->cashier?->name ?? '',
-                    substr($s->completed_at, 11, 5),
+                    ShopTime::local($s->completed_at)->format('H:i'),
                     $s->items->count(),
                     $s->discount_amount,
                     $s->tax_amount,
@@ -1302,7 +1324,7 @@ class ReportController extends BaseApiController
     /** GET /reports/monthly/csv */
     public function monthlyCsv(Request $request)
     {
-        $month    = $request->month ?? now()->format('Y-m');
+        $month    = $request->month ?? ShopTime::now()->format('Y-m');
         $branchId = $this->effectiveBranchId($request);
         $businessType = $this->effectiveBusinessType($request);
         [$year, $mon] = explode('-', $month);
@@ -1312,7 +1334,7 @@ class ReportController extends BaseApiController
         $sales = Sale::revenueCounted()
             ->when($branchId, fn($q) => $q->where('branch_id', $branchId))
             ->when($businessType, fn($q) => $this->scopeSalesToBusinessType($q, $businessType))
-            ->whereBetween(DB::raw('DATE(completed_at)'), [$from, $to])
+            ->whereShopDays('completed_at', $from, $to)
             ->with('cashier:id,name')
             ->get();
 
@@ -1323,7 +1345,7 @@ class ReportController extends BaseApiController
         $gross    = $revenue - $refunds['amount'] - $cogs;
         $net      = $gross - $costs['total'];
 
-        $dailyBreakdown = $sales->groupBy(fn($s) => substr($s->completed_at, 0, 10))
+        $dailyBreakdown = $sales->groupBy(fn($s) => ShopTime::local($s->completed_at)->toDateString())
             ->map(fn($g, $d) => ['date' => $d, 'transactions' => $g->count(), 'revenue' => $g->sum('total')])
             ->values()->sortBy('date')->values();
 
@@ -1358,8 +1380,8 @@ class ReportController extends BaseApiController
     /** GET /reports/branch-consolidation — all branches P&L side by side */
     public function branchConsolidation(Request $request): \Illuminate\Http\JsonResponse
     {
-        $from = $request->date_from ?? now()->startOfMonth()->toDateString();
-        $to   = $request->date_to   ?? now()->toDateString();
+        $from = $request->date_from ?? ShopTime::now()->startOfMonth()->toDateString();
+        $to   = $request->date_to   ?? ShopTime::today();
         $businessType = $this->effectiveBusinessType($request);
 
         $branches = Branch::all();
@@ -1369,7 +1391,7 @@ class ReportController extends BaseApiController
         // branch count. Grouping by branch_id here scales with data volume, not N.
         $revenueByBranch = Sale::revenueCounted()
             ->when($businessType, fn($q) => $this->scopeSalesToBusinessType($q, $businessType))
-            ->whereBetween(DB::raw('DATE(completed_at)'), [$from, $to])
+            ->whereShopDays('completed_at', $from, $to)
             ->groupBy('branch_id')
             ->selectRaw('branch_id, SUM(total) as revenue, COUNT(*) as transactions')
             ->get()->keyBy('branch_id');
@@ -1377,7 +1399,7 @@ class ReportController extends BaseApiController
         $cogsByBranch = SaleItem::join('sales', 'sales.id', '=', 'sale_items.sale_id')
             ->whereIn('sales.status', Sale::REVENUE_STATUSES)
             ->when($businessType, fn($q) => $this->scopeSalesToBusinessType($q, $businessType, 'sales'))
-            ->whereBetween(DB::raw('DATE(sales.completed_at)'), [$from, $to])
+            ->whereShopDays('sales.completed_at', $from, $to)
             ->groupBy('sales.branch_id')
             ->selectRaw('sales.branch_id, SUM(sale_items.cost_price * sale_items.quantity) as cogs')
             ->get()->keyBy('branch_id');
@@ -1485,8 +1507,7 @@ class ReportController extends BaseApiController
         return Sale::whereIn('sales.status', Sale::REVENUE_STATUSES)
             ->when($branchId, fn($q) => $q->where('sales.branch_id', $branchId))
             ->when($businessType, fn($q) => $this->scopeSalesToBusinessType($q, $businessType, 'sales'))
-            ->whereDate('sales.completed_at', '>=', $from)
-            ->whereDate('sales.completed_at', '<=', $to);
+            ->whereShopDays('sales.completed_at', $from, $to);
     }
 
     /** Voided sales whose void happened in [from, to], same scoping as scopedSales(). */
@@ -1498,8 +1519,7 @@ class ReportController extends BaseApiController
         return Sale::where('sales.status', 'voided')
             ->when($branchId, fn($q) => $q->where('sales.branch_id', $branchId))
             ->when($businessType, fn($q) => $this->scopeSalesToBusinessType($q, $businessType, 'sales'))
-            ->whereDate('sales.voided_at', '>=', $from)
-            ->whereDate('sales.voided_at', '<=', $to);
+            ->whereShopDays('sales.voided_at', $from, $to);
     }
 
     /**
@@ -1513,7 +1533,7 @@ class ReportController extends BaseApiController
         $byDay = [];
         foreach ($sales as $sale) {
             $change = (float) $sale->change_due;
-            $day = $sale->completed_at?->toDateString();
+            $day = $sale->completed_at ? ShopTime::local($sale->completed_at)->toDateString() : null;
             foreach ($sale->payments as $payment) {
                 $amount = (float) $payment->amount;
                 if ($payment->method === 'cash' && $change > 0) {
@@ -1649,7 +1669,7 @@ class ReportController extends BaseApiController
 
         $hourly = array_fill(0, 24, 0.0);
         foreach ($sales as $sale) {
-            if ($sale->completed_at) $hourly[(int) $sale->completed_at->format('G')] += (float) $sale->total;
+            if ($sale->completed_at) $hourly[ShopTime::local($sale->completed_at)->hour] += (float) $sale->total;
         }
 
         $saleIds = $sales->pluck('id');
@@ -1664,7 +1684,7 @@ class ReportController extends BaseApiController
             ->where('refunds.status', 'completed')
             ->when($branchId, fn($q) => $q->where('sales.branch_id', $branchId))
             ->when($businessType, fn($q) => $this->scopeSalesToBusinessType($q, $businessType, 'sales'))
-            ->whereDate('refunds.created_at', $date)
+            ->whereShopDays('refunds.created_at', $date, $date)
             ->sum('refunds.amount');
 
         return [
@@ -1702,7 +1722,7 @@ class ReportController extends BaseApiController
             ->map(fn($s) => [
                 'id'             => $s->id,
                 'reference'      => $s->reference,
-                'date'           => $s->completed_at?->toDateTimeString(),
+                'date'           => $s->completed_at ? ShopTime::local($s->completed_at)->toDateTimeString() : null,
                 'staff'          => $s->cashier?->name ?? 'Unknown',
                 'table'          => $s->table_number,
                 'subtotal'       => (float) $s->subtotal,
@@ -1720,8 +1740,8 @@ class ReportController extends BaseApiController
             ->map(fn($s) => [
                 'id'        => $s->id,
                 'reference' => $s->reference,
-                'sale_date' => $s->completed_at?->toDateTimeString(),
-                'voided_at' => $s->voided_at?->toDateTimeString(),
+                'sale_date' => $s->completed_at ? ShopTime::local($s->completed_at)->toDateTimeString() : null,
+                'voided_at' => $s->voided_at ? ShopTime::local($s->voided_at)->toDateTimeString() : null,
                 'rang_by'   => $s->cashier?->name ?? 'Unknown',
                 // Voids from before void auditing existed have no voider recorded.
                 'voided_by' => $s->voidedBy?->name,

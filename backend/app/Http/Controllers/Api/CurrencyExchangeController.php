@@ -30,8 +30,7 @@ class CurrencyExchangeController extends BaseApiController
         $branchId = $this->effectiveBranchId($request);
         $query = CurrencyExchange::with('user:id,name', 'cashier:id,name', 'voider:id,name', 'branch:id,name')
             ->when($branchId, fn ($q) => $q->where('branch_id', $branchId))
-            ->when($request->date_from, fn ($q) => $q->whereDate('exchanged_at', '>=', $request->date_from))
-            ->when($request->date_to, fn ($q) => $q->whereDate('exchanged_at', '<=', $request->date_to))
+            ->whereShopDays('exchanged_at', $request->date_from, $request->date_to)
             ->when($request->cashier_id, fn ($q) => $q->where('cashier_id', $request->cashier_id));
 
         $totals = (clone $query)->standing()->get()
@@ -157,7 +156,7 @@ class CurrencyExchangeController extends BaseApiController
         }
         $at = $exchange->exchanged_at;
         $inClosedDay = EndOfDay::where('branch_id', $exchange->branch_id)
-            ->whereDate('report_date', $at->toDateString())
+            ->whereDate('report_date', \App\Support\ShopTime::local($at)->toDateString())
             ->where('created_at', '>=', $at)
             ->exists();
         $inCashUp = $exchange->cashier_id && ShiftEnd::where('user_id', $exchange->cashier_id)

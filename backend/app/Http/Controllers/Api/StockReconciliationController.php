@@ -17,8 +17,8 @@ class StockReconciliationController extends BaseApiController
         $businessType = $this->effectiveBusinessType($request);
 
         // Default to current ISO week (Monday to today)
-        $dateFrom = $request->date_from ?? now()->startOfWeek()->toDateString();
-        $dateTo   = $request->date_to   ?? now()->toDateString();
+        $dateFrom = $request->date_from ?? \App\Support\ShopTime::now()->startOfWeek()->toDateString();
+        $dateTo   = $request->date_to   ?? \App\Support\ShopTime::today();
 
         // Units sold in period
         $soldMap = DB::table('sale_items')
@@ -26,7 +26,7 @@ class StockReconciliationController extends BaseApiController
             ->where('sales.status', 'completed')
             ->when($branchId, fn($q) => $q->where('sales.branch_id', $branchId))
             ->when($warehouseId, fn($q) => $q->where('sales.warehouse_id', $warehouseId))
-            ->whereBetween(DB::raw('DATE(sales.completed_at)'), [$dateFrom, $dateTo])
+            ->whereShopDays('sales.completed_at', $dateFrom, $dateTo)
             ->groupBy('sale_items.product_id')
             ->selectRaw('sale_items.product_id, SUM(sale_items.quantity) as sold_qty, SUM(sale_items.total) as sold_value')
             ->get()->keyBy('product_id');
@@ -54,7 +54,7 @@ class StockReconciliationController extends BaseApiController
         // Last completed stocktake BEFORE period (for opening stock reference)
         $openingStocktake = Stocktake::where('status', 'completed')
             ->when($branchId, fn($q) => $q->where('branch_id', $branchId))
-            ->where('created_at', '<', $dateFrom . ' 00:00:00')
+            ->where('created_at', '<', \App\Support\ShopTime::dayStart($dateFrom))
             ->latest()->with('items')->first();
 
         $openingItems = [];
@@ -67,7 +67,7 @@ class StockReconciliationController extends BaseApiController
         // Latest completed stocktake WITHIN period (for actual count)
         $periodStocktake = Stocktake::where('status', 'completed')
             ->when($branchId, fn($q) => $q->where('branch_id', $branchId))
-            ->whereBetween(DB::raw('DATE(created_at)'), [$dateFrom, $dateTo])
+            ->whereShopDays('created_at', $dateFrom, $dateTo)
             ->latest()->with('items')->first();
 
         $periodItems = [];

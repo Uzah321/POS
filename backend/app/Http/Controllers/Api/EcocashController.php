@@ -138,7 +138,7 @@ class EcocashController extends BaseApiController
 
     public function summary(Request $request)
     {
-        $date     = $request->date ?? now()->toDateString();
+        $date     = $request->date ?? \App\Support\ShopTime::today();
         $branchId = $request->branch_id;
 
         $txs = EcocashTransaction::where('status', 'completed')

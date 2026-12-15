@@ -8,6 +8,7 @@ use App\Models\Sale;
 use App\Models\ShiftEnd;
 use App\Models\User;
 use App\Support\CashByCurrency;
+use App\Support\ShopTime;
 use App\Support\TillTakings;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
@@ -26,7 +27,7 @@ class CashUpReport
     {
         $last = ShiftEnd::where('user_id', $cashier->id)->latest()->first();
 
-        return $last ? Carbon::parse($last->shift_end) : now()->startOfDay();
+        return $last ? Carbon::parse($last->shift_end) : ShopTime::dayStart(ShopTime::today());
     }
 
     /**

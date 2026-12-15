@@ -132,9 +132,8 @@ class ShiftEndController extends BaseApiController
         $query = ShiftEnd::with('user:id,name,username', 'branch:id,name', 'openedBy:id,name', 'approvedBy:id,name', 'reopenedBy:id,name')
             ->when(! $this->canManage($request), fn($q) => $q->where('user_id', $user->id))
             ->when($request->branch_id, fn($q) => $q->where('branch_id', $request->branch_id))
-            ->when($request->date, fn($q) => $q->whereDate('shift_end', $request->date))
-            ->when($request->date_from, fn($q) => $q->whereDate('shift_end', '>=', $request->date_from))
-            ->when($request->date_to, fn($q) => $q->whereDate('shift_end', '<=', $request->date_to))
+            ->whereShopDays('shift_end', $request->date, $request->date)
+            ->whereShopDays('shift_end', $request->date_from, $request->date_to)
             ->when($request->user_id, fn($q) => $q->where('user_id', $request->user_id));
 
         return $this->paginated($query->latest()->paginate($request->per_page ?? 100));

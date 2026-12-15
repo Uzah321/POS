@@ -9,6 +9,7 @@ use App\Models\Sale;
 use App\Models\HeldSale;
 use App\Services\DayEnd\DayEndReport;
 use App\Services\Zimra\FiscalSubmissionService;
+use App\Support\ShopTime;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
@@ -40,7 +41,7 @@ class EndOfDayController extends BaseApiController
     {
         $request->validate(['date' => 'nullable|date']);
         $branchId = $this->dayEndBranchId($request);
-        $date     = $request->filled('date') ? Carbon::parse($request->date)->toDateString() : now()->toDateString();
+        $date     = $request->filled('date') ? Carbon::parse($request->date)->toDateString() : ShopTime::today();
 
         return $this->success($this->report->figures($branchId, $date) + [
             'fiscal_days' => $branchId ? app(FiscalSubmissionService::class)->dayStatusForBranch((int) $branchId) : [],

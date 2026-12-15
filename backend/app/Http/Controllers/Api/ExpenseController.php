@@ -130,7 +130,7 @@ class ExpenseController extends BaseApiController
             $expense->rental_id = $this->lease($request, (int) $expense->branch_id);
         }
 
-        $this->payments->pay($expense, $this->payment($request, (int) $expense->branch_id, now()->toDateString()), $request->user());
+        $this->payments->pay($expense, $this->payment($request, (int) $expense->branch_id, \App\Support\ShopTime::today()), $request->user());
 
         $this->bustDashboardCache($expense->branch_id);
         return $this->success($expense->fresh(self::WITH), 'Marked paid');
@@ -260,7 +260,7 @@ class ExpenseController extends BaseApiController
             $payment['paid_currency'] = $code;
             $payment['paid_rate'] = $rate;
             // Cash leaves the drawer now: the till's own today (the page sends it), not a date picked for the bill.
-            $payment['paid_on'] = $request->input('paid_on') ?: now()->toDateString();
+            $payment['paid_on'] = $request->input('paid_on') ?: \App\Support\ShopTime::today();
         }
 
         return $payment;

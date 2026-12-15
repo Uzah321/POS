@@ -362,10 +362,11 @@ class LoyaltyController extends BaseApiController
             ->groupBy('customer_id')->orderByDesc('points')->limit(10)->get();
         $names = Customer::whereIn('id', $earnedBy->pluck('customer_id'))->get(['id', 'name', 'phone', 'loyalty_points'])->keyBy('id');
 
-        $daily = $period()->selectRaw("DATE(created_at) AS day,
+        $shopDay = \App\Support\ShopTime::dateSql('created_at');
+        $daily = $period()->selectRaw("{$shopDay} AS day,
                 SUM(CASE WHEN points > 0 AND source IN ('sale','welcome','birthday','manual') THEN points ELSE 0 END) AS issued,
                 SUM(CASE WHEN source = 'redemption' THEN -points ELSE 0 END) AS redeemed")
-            ->groupBy(DB::raw('DATE(created_at)'))->orderBy('day')->get()
+            ->groupByRaw($shopDay)->orderBy('day')->get()
             ->map(fn ($r) => ['date' => (string) $r->day, 'issued' => (int) $r->issued, 'redeemed' => (int) $r->redeemed]);
 
         $emails = LoyaltyNotification::whereBetween('created_at', [$from, $to])

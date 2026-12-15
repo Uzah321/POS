@@ -26,6 +26,9 @@ use Illuminate\Support\Facades\DB;
  * rather than mixed in. Expenses, salaries and rent are by date, as recorded
  * now — they don't change the cash expected in the drawer.
  *
+ * The day is the shop's own, midnight to midnight (ShopTime), as on the
+ * dashboard and in the reports.
+ *
  * Amounts are in the base currency (USD).
  */
 class DayEndReport
@@ -43,7 +46,7 @@ class DayEndReport
 
         $daySales = Sale::revenueCounted()
             ->when($branchId, fn ($q) => $q->where('branch_id', $branchId))
-            ->whereDate('completed_at', $date);
+            ->whereShopDays('completed_at', $date, $date);
         $counted = (clone $daySales)->when($closedAt, fn ($q) => $q->where('completed_at', '<=', $closedAt));
         $sales = (clone $counted)
             ->with(['payments', 'cashier:id,name,username'])
@@ -57,7 +60,7 @@ class DayEndReport
             ->join('sales', 'sales.id', '=', 'refunds.sale_id')
             ->where('refunds.status', 'completed')
             ->when($branchId, fn ($q) => $q->where('sales.branch_id', $branchId))
-            ->whereDate('refunds.completed_at', $date);
+            ->whereShopDays('refunds.completed_at', $date, $date);
         $refundRows = (clone $dayRefunds)
             ->leftJoin('users', 'users.id', '=', 'refunds.user_id')
             ->when($closedAt, fn ($q) => $q->where('refunds.completed_at', '<=', $closedAt))
@@ -69,7 +72,7 @@ class DayEndReport
         $exchanges = CurrencyExchange::standing()
             ->with('user:id,name', 'cashier:id,name')
             ->when($branchId, fn ($q) => $q->where('branch_id', $branchId))
-            ->whereDate('exchanged_at', $date)
+            ->whereShopDays('exchanged_at', $date, $date)
             ->when($closedAt, fn ($q) => $q->where('exchanged_at', '<=', $closedAt))
             ->orderBy('exchanged_at')
             ->get();
@@ -77,7 +80,7 @@ class DayEndReport
         $paidOut = Expense::with('category:id,name', 'drawerUser:id,name')
             ->where('paid_from', 'till')
             ->when($branchId, fn ($q) => $q->where('branch_id', $branchId))
-            ->whereDate('paid_at', $date)
+            ->whereShopDays('paid_at', $date, $date)
             ->when($closedAt, fn ($q) => $q->where('paid_at', '<=', $closedAt))
             ->orderBy('paid_at')
             ->get();
@@ -150,7 +153,7 @@ class DayEndReport
             // Cash-ups closed during this day — to cross-check each cashier's declared cash.
             'shift_ends'         => ShiftEnd::with('user:id,name,username')
                 ->when($branchId, fn ($q) => $q->where('branch_id', $branchId))
-                ->whereDate('shift_end', $date)
+                ->whereShopDays('shift_end', $date, $date)
                 ->orderBy('shift_end')
                 ->get(),
             'after_close'        => $closedAt ? $this->afterClose($daySales, $dayRefunds, $closedAt) : null,

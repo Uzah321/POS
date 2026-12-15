@@ -112,8 +112,7 @@ class CustomerController extends BaseApiController
     public function purchaseHistory(Customer $customer, Request $request): \Illuminate\Http\JsonResponse
     {
         $sales = $customer->sales()->with('items.product', 'payments')
-            ->when($request->date_from, fn($q) => $q->whereDate('created_at', '>=', $request->date_from))
-            ->when($request->date_to, fn($q) => $q->whereDate('created_at', '<=', $request->date_to))
+            ->whereShopDays('created_at', $request->date_from, $request->date_to)
             ->latest()->paginate(20);
 
         return $this->paginated($sales);

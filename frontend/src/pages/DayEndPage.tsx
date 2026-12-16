@@ -143,6 +143,7 @@ function downloadDayEndPdf(opts: { companyName: string; report: DayEndReport; ca
     ['Salaries paid', format(r.total_salaries ?? 0)],
     ['Rent paid', format(r.total_rent_paid ?? 0)],
     ['Net revenue', format(r.net_revenue ?? 0)],
+    ...(r.vat ? [['VAT total (inside the sales, after refunds)', format(r.vat.total)] as [string, string]] : []),
   ], 98);
   let y = lastY() + 20;
 
@@ -530,6 +531,8 @@ export default function DayEndPage() {
             <Stat label="Total Refunds"   value={format(summary.total_refunds ?? 0)}
               sub={Number(summary.refunds_as_points) > 0 ? `${format(summary.refunds_in_cash)} in cash · ${format(summary.refunds_as_points)} as points` : undefined} />
             <Stat label="Net Revenue"     value={format(summary.net_revenue ?? 0)} sub="After expenses, salaries, rent & refunds" />
+            {summary.vat && <Stat label="VAT Total" value={format(summary.vat.total)}
+              sub={summary.vat.refunds > 0 ? `Inside the sales, after ${format(summary.vat.refunds)} on refunds` : 'Inside the sales'} />}
           </div>
 
           {/* The breakdowns two to a row on a wide screen; one left on its own takes the whole row. */}

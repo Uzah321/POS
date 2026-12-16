@@ -10,6 +10,7 @@ use App\Models\Sale;
 use App\Models\ShiftEnd;
 use App\Support\CashByCurrency;
 use App\Support\OperatingCosts;
+use App\Support\SalesVat;
 use App\Support\TillTakings;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
@@ -99,6 +100,10 @@ class DayEndReport
         $cogs = (float) (DB::table('sale_items')->whereIn('sale_id', (clone $counted)->select('sales.id'))
             ->selectRaw('SUM(cost_price * quantity) as total')->value('total') ?? 0);
         $grossProfit = $totalSales - $cogs;
+        $refundedVat = (float) DB::table('refund_items')
+            ->join('sale_items', 'sale_items.id', '=', 'refund_items.sale_item_id')
+            ->whereIn('refund_items.refund_id', $refundRows->pluck('id'))
+            ->selectRaw(SalesVat::REFUNDED_SQL . ' as vat')->value('vat');
 
         $report = [
             'date'               => $date,
@@ -127,6 +132,8 @@ class DayEndReport
             'total_refunds'      => $refunds['amount'],
             'refunds_in_cash'    => $refunds['cash'],
             'refunds_as_points'  => $refunds['points'],
+            // The VAT inside the day's sales, less the VAT in what was refunded.
+            'vat'                => SalesVat::figures((float) $sales->sum(fn ($s) => (float) $s->tax_amount), $refundedVat, $totalSales - $refunds['amount']),
             // Cash that should be in the drawers: each currency's cash taken, less cash paid back,
             // plus or minus exchanges — added up in USD at one set of rates.
             'expected_cash'      => $drawer['expected_base'],

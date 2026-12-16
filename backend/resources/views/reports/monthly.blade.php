@@ -58,6 +58,15 @@
   <tr><td><strong>Net Profit ({{ $data['net_margin'] ?? 0 }}%)</strong></td><td><strong class="{{ ($data['net_profit'] ?? 0) >= 0 ? 'badge-positive' : 'badge-negative' }}">${{ number_format($data['net_profit'] ?? 0, 2) }}</strong></td></tr>
 </table>
 
+<h2>VAT</h2>
+<table>
+  <tr><th>Item</th><th>Amount</th></tr>
+  <tr><td>VAT on sales</td><td>${{ number_format($data['vat']['sales'] ?? 0, 2) }}</td></tr>
+  <tr><td>VAT on refunds</td><td>-${{ number_format($data['vat']['refunds'] ?? 0, 2) }}</td></tr>
+  <tr><td><strong>VAT Total</strong></td><td><strong>${{ number_format($data['vat']['total'] ?? 0, 2) }}</strong></td></tr>
+  <tr><td>Sales before VAT</td><td>${{ number_format($data['vat']['net_sales'] ?? 0, 2) }}</td></tr>
+</table>
+
 @if(!empty($data['payment_breakdown']))
 <h2>Payment Methods</h2>
 <table>

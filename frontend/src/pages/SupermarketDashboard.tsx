@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import BranchFilter from '../components/BranchFilter';
 import SalesTrendChart from '../components/reports/SalesTrendChart';
+import { DashboardVat } from '../components/reports/VatTotals';
 import { reportsApi, salesApi } from '../api';
 import { db } from '../lib/db';
 import { useAuthStore } from '../stores/authStore';
@@ -175,6 +176,8 @@ export default function SupermarketDashboard() {
         <StatCard label="Low Stock"    value={d.low_stock_count ?? 0}                  sub="Items need reorder"  icon={AlertTriangle}  color={d.low_stock_count > 0 ? 'orange' : 'blue'} />
         <StatCard label="Out of Stock" value={d.out_of_stock_count ?? 0}               sub="Items at zero"       icon={PackageX}        color={d.out_of_stock_count > 0 ? 'red' : 'blue'} />
       </div>
+
+      <DashboardVat vat={d.vat} />
 
       {/* Sales trend + Top products */}
       <div className="grid grid-cols-1 xl:grid-cols-3 gap-6">

@@ -17,6 +17,7 @@ import {
 import StockMovementReport, { CleaningMaterialsReport, KitchenIngredientsReport } from '../components/reports/StockMovementReport';
 import ProductionReport from '../components/reports/ProductionReport';
 import FeedbackReport from '../components/reports/FeedbackReport';
+import { VatPanel, type VatFigures } from '../components/reports/VatTotals';
 import { NEXA_REPORT_TABS, useEdition } from '../lib/edition';
 
 const tabs = ['Sales', 'Sales by Table', 'Sales by Waiter', 'Payments', 'Day Comparison', 'Discounts & Voids', 'Profit & Loss', 'Inventory', 'Stock Movement', 'Cleaning Materials', 'Kitchen Ingredients', 'Production', 'Cashier Performance', 'Customer Feedback', 'Category Report', 'Daily Summary', 'Monthly Report', 'Stock Variances', 'Weighing Scales', 'Branch Consolidation', 'Cashup History', 'Day End History'];
@@ -24,6 +25,11 @@ const tabs = ['Sales', 'Sales by Table', 'Sales by Waiter', 'Payments', 'Day Com
 const SELF_EXPORTING_TABS = ['Sales by Table', 'Sales by Waiter', 'Payments', 'Day Comparison', 'Discounts & Voids', 'Stock Movement', 'Cleaning Materials', 'Kitchen Ingredients', 'Production', 'Customer Feedback'];
 // Those whose own bar picks the dates, and that have no category: the page's filters have nothing to show but the branch.
 const BRANCH_ONLY_TABS = ['Day Comparison', 'Kitchen Ingredients', 'Production'];
+
+/** The VAT lines of a tab's Excel export. */
+const vatRows = (vat?: VatFigures | null): (string | number)[][] => (vat
+  ? [['VAT on Sales', vat.sales], ['VAT on Refunds', vat.refunds], ['VAT Total', vat.total], ['Sales before VAT', vat.net_sales]]
+  : []);
 
 function printCashupReport(records: any[], from: string, to: string, fmt: (n: number) => string) {
   const statusColor = (s: string) => ({ pending: '#b45309', approved: '#16a34a', rejected: '#dc2626' }[s] ?? '#6b7280');
@@ -195,7 +201,8 @@ export default function ReportsPage() {
          ['Gross Profit', plData.gross_profit], ['Gross Margin %', plData.gross_margin + '%'],
          ['Expenses', plData.expenses], ['Salaries Paid', plData.salaries ?? 0],
          ['Rent Paid', plData.rent_paid ?? 0], ['Net Profit', plData.net_profit],
-         ['Net Margin %', plData.net_margin + '%']],
+         ['Net Margin %', plData.net_margin + '%'],
+         ...vatRows(plData.vat)],
         `profit-loss-${from}-${to}`
       );
     } else if (tab === 'Inventory' && invData?.products) {
@@ -226,6 +233,7 @@ export default function ReportsPage() {
          ['Cash Sales', dailyData.cash_sales], ['Card Sales', dailyData.card_sales],
          ['Mobile Money', dailyData.mobile_money_sales], ['Expenses', dailyData.total_expenses],
          ['Salaries Paid', dailyData.total_salaries ?? 0], ['Rent Paid', dailyData.total_rent_paid ?? 0],
+         ...vatRows(dailyData.vat),
          [], ['Cashier Breakdown'],
          ['Cashier', 'Transactions', 'Revenue'],
          ...(dailyData.cashier_breakdown || []).map((c: any) => [c.cashier, c.transactions, c.revenue])],
@@ -241,6 +249,7 @@ export default function ReportsPage() {
          ['Gross Margin %', monthlyData.gross_margin + '%'], ['Expenses', monthlyData.total_expenses],
          ['Salaries Paid', monthlyData.total_salaries ?? 0], ['Rent Paid', monthlyData.total_rent_paid ?? 0],
          ['Net Profit', monthlyData.net_profit],
+         ...vatRows(monthlyData.vat),
          [], ['Daily Breakdown'], ['Date', 'Transactions', 'Revenue'],
          ...(monthlyData.daily_breakdown || []).map((d: any) => [d.date, d.transactions, d.revenue])],
         `monthly-report-${monthlyMonth}`
@@ -378,6 +387,7 @@ export default function ReportsPage() {
               </div>
             ))}
           </div>
+          <VatPanel vat={salesData.vat} period={<>{from} → {to}</>} />
           {salesData.daily_breakdown && (
             <div className="bg-white rounded-md p-5 shadow-sm border border-gray-100">
               <h3 className="font-semibold text-gray-800 mb-4">Daily Sales</h3>
@@ -410,10 +420,13 @@ export default function ReportsPage() {
 
       {/* P&L */}
       {tab === 'Profit & Loss' && plData && (
+        <div className="space-y-4">
         <div className="grid grid-cols-1 sm:grid-cols-3 xl:grid-cols-6 gap-4">
           {[['Revenue', plData.revenue, 'text-blue-600'], ['Refunds', plData.refunds ?? 0, 'text-red-600'], ['COGS', plData.cogs, 'text-red-600'], ['Gross Profit', plData.gross_profit, 'text-green-600'], ['Expenses, Salaries & Rent', plData.total_deductions ?? plData.expenses, 'text-red-600'], ['Net Profit', plData.net_profit, plData.net_profit >= 0 ? 'text-green-600' : 'text-red-600']].map(([label, val, color]) => (
             <div key={label} className="bg-white rounded-md p-5 shadow-sm border border-gray-100"><p className="text-sm text-gray-500">{label}</p><p className={`text-2xl font-bold mt-1 ${color}`}>{fmt(Number(val) || 0)}</p></div>
           ))}
+        </div>
+        <VatPanel vat={plData.vat} period={<>{from} → {to}</>} />
         </div>
       )}
 
@@ -539,6 +552,7 @@ export default function ReportsPage() {
                 ))}
               </div>
             </div>
+            <VatPanel vat={dailyData.vat} period={dailyDate} />
             <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
               {[['Cash', dailyData.cash_sales], ['Card', dailyData.card_sales], ['Mobile Money', dailyData.mobile_money_sales], ['Transactions', dailyData.total_transactions]].map(([label, val]) => (
                 <div key={label} className="bg-white border border-gray-200 rounded-md p-4"><p className="text-xs text-gray-500">{label}</p><p className="text-lg font-bold text-gray-900 mt-1">{typeof val === 'number' && label !== 'Transactions' ? fmt(val) : val}</p></div>
@@ -573,6 +587,7 @@ export default function ReportsPage() {
                 ))}
               </div>
             </div>
+            <VatPanel vat={monthlyData.vat} period={monthlyMonth} />
             {monthlyData.daily_breakdown?.length > 0 && (
               <div className="bg-white rounded-md p-5 border border-gray-200">
                 <ResponsiveContainer width="100%" height={240}><BarChart data={monthlyData.daily_breakdown}><defs><linearGradient id="monthlyBarGrad" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stopColor="#a78bfa" /><stop offset="100%" stopColor="#7c3aed" /></linearGradient></defs><CartesianGrid strokeDasharray="3 3" stroke="#f3f4f6" /><XAxis dataKey="date" tick={{ fontSize: 10 }} tickFormatter={(v) => v?.slice(8)} /><YAxis tick={{ fontSize: 10 }} /><Tooltip /><Bar dataKey="revenue" fill="url(#monthlyBarGrad)" name="Revenue" /></BarChart></ResponsiveContainer>

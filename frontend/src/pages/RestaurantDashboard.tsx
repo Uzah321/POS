@@ -8,6 +8,7 @@ import { db } from '../lib/db';
 import { useAuthStore } from '../stores/authStore';
 import { routeAllowed } from '../lib/edition';
 import SalesTrendChart from '../components/reports/SalesTrendChart';
+import { DashboardVat } from '../components/reports/VatTotals';
 import { DollarSign, ShoppingCart, TrendingUp, Clock, ChefHat, CheckCircle, Loader2 } from 'lucide-react';
 import { useCurrencyStore } from '../stores/currencyStore';
 import { format } from 'date-fns';
@@ -302,6 +303,8 @@ export default function RestaurantDashboard() {
         <StatCard label="Avg Order"      value={formatCurrency(d.today?.avg_sale ?? 0)}      icon={TrendingUp} color="violet" sub="Per cover" />
         <StatCard label="Active Kitchen" value={totalActive}                                  icon={Clock}         color="amber"  sub="In progress" />
       </div>
+
+      <DashboardVat vat={d.vat} />
 
       {/* Sales trend */}
       <SalesTrendChart theme="orange" height={200} branchId={branchId} fallback={trend} />

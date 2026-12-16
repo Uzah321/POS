@@ -1,6 +1,7 @@
 import * as XLSX from 'xlsx';
 import api from './axios';
 import type { CurrencyLine, ExchangeRow, PaymentByCurrency } from './cashByCurrency';
+import type { VatFigures } from '../components/reports/VatTotals';
 
 /**
  * A branch's day as GET /end-of-day/report returns it (the summary has the
@@ -33,6 +34,8 @@ export interface DayEndReport {
   total_refunds: number;
   refunds_in_cash: number;
   refunds_as_points: number;
+  /** The VAT inside the day's sales, less the VAT in what was refunded. Missing from an older server. */
+  vat?: VatFigures;
   expected_cash: number;
   /** The count added up in USD (a closed day's, else what was passed in); null when not counted. */
   counted_cash?: number | null;
@@ -179,6 +182,14 @@ export function downloadDayEndExcel(opts: {
     ['Less: refunds', money(r.total_refunds)],
     ['Sales after refunds', money(salesAfterRefunds(r))],
     ['Transactions', r.total_transactions],
+    ...(r.vat ? [
+      [] as Cell[],
+      ['VAT (inside the sales above)'] as Cell[],
+      ['VAT on sales', money(r.vat.sales)] as Cell[],
+      ['Less: VAT on refunds', money(r.vat.refunds)] as Cell[],
+      ['VAT total', money(r.vat.total)] as Cell[],
+      ['Sales before VAT', money(r.vat.net_sales)] as Cell[],
+    ] : []),
     [],
     ['PAID BY'],
     ...(paidBy.length ? paidBy.map((p): Cell[] => [p.label, money(p.amount)]) : [['No sales']]),

@@ -5,6 +5,7 @@ import { Download, Loader2, BarChart2, TrendingUp } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, CartesianGrid, Legend } from 'recharts';
 import { useCurrencyStore } from '../stores/currencyStore';
+import { VatPanel } from '../components/reports/VatTotals';
 
 type Period = 'daily' | 'weekly' | 'monthly';
 
@@ -112,7 +113,7 @@ export default function FinancialReportPage() {
       <div className="flex items-center justify-between flex-wrap gap-3">
         <div>
           <h1 className="text-2xl font-bold text-gray-900">Financial Report</h1>
-          <p className="text-gray-500 text-sm">P&amp;L — Sales, Gross Profit, Deductions, Profit B/d</p>
+          <p className="text-gray-500 text-sm">P&amp;L — Sales, Gross Profit, Deductions, Profit B/d, VAT</p>
         </div>
         <div className="flex gap-2 flex-wrap">
           <button type="button" onClick={handleExportCsv} className="flex items-center gap-2 border border-gray-300 text-gray-700 px-3 py-2 rounded-md text-sm hover:bg-gray-50">
@@ -218,6 +219,7 @@ export default function FinancialReportPage() {
             </div>
           </div>
 
+          <div className="space-y-6">
           {/* Payment Breakdown */}
           <div className="bg-white rounded-md border border-gray-100 shadow-sm overflow-hidden">
             <div className="px-6 py-4 border-b border-gray-100 flex items-center gap-2">
@@ -240,6 +242,9 @@ export default function FinancialReportPage() {
                 );
               }) : <p className="text-gray-400 text-sm text-center py-6">No payment data for this period</p>}
             </div>
+          </div>
+
+          <VatPanel vat={report.vat} period={<>{report.from} → {report.to}</>} />
           </div>
 
           {/* Daily Revenue Chart */}

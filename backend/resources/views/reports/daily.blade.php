@@ -57,11 +57,12 @@
 <h2>Deductions</h2>
 <table>
   <tr><th>Item</th><th>Amount</th></tr>
-  <tr><td>Refunds</td><td>-${{ number_format($data['total_refunds'] ?? 0, 2) }}</td></tr>
+  <tr><td>Refunds (already off the gross profit)</td><td>-${{ number_format($data['total_refunds'] ?? 0, 2) }}</td></tr>
+  <tr><td>VAT</td><td>-${{ number_format($data['vat']['total'] ?? 0, 2) }}</td></tr>
   <tr><td>Expenses</td><td>-${{ number_format($data['total_expenses'] ?? 0, 2) }}</td></tr>
   <tr><td>Salaries paid</td><td>-${{ number_format($data['total_salaries'] ?? 0, 2) }}</td></tr>
   <tr><td>Rent paid</td><td>-${{ number_format($data['total_rent_paid'] ?? 0, 2) }}</td></tr>
-  <tr><td><strong>Total Deductions</strong></td><td><strong>-${{ number_format($data['total_deductions'] ?? 0, 2) }}</strong></td></tr>
+  <tr><td><strong>Total Deductions</strong></td><td><strong>-${{ number_format(($data['vat']['total'] ?? 0) + ($data['total_deductions'] ?? 0), 2) }}</strong></td></tr>
 </table>
 
 <h2>VAT</h2>

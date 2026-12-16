@@ -199,7 +199,7 @@ export default function ReportsPage() {
         [['Item', 'Amount'],
          ['Revenue', plData.revenue], ['Refunds', plData.refunds ?? 0], ['Cost of Sales (COGS)', plData.cogs],
          ['Gross Profit', plData.gross_profit], ['Gross Margin %', plData.gross_margin + '%'],
-         ['Expenses', plData.expenses], ['Salaries Paid', plData.salaries ?? 0],
+         ['VAT', plData.vat?.total ?? 0], ['Expenses', plData.expenses], ['Salaries Paid', plData.salaries ?? 0],
          ['Rent Paid', plData.rent_paid ?? 0], ['Net Profit', plData.net_profit],
          ['Net Margin %', plData.net_margin + '%'],
          ...vatRows(plData.vat)],
@@ -272,10 +272,10 @@ export default function ReportsPage() {
       exportToExcel(
         [['Branch Consolidation Report', `${from} to ${to}`],
          [],
-         ['Branch', 'Sales', 'Refunds', 'COGS', 'Gross Profit', 'GP %', 'Expenses', 'Salaries', 'Rent Paid', 'Net Profit', 'Transactions'],
-         ...branches.map((b: any) => [b.branch_name, b.sales, b.refunds ?? 0, b.cogs, b.gross_profit, b.gp_percent + '%', b.expenses, b.salaries ?? 0, b.rent_paid ?? 0, b.net_profit, b.transactions]),
+         ['Branch', 'Sales', 'Refunds', 'COGS', 'Gross Profit', 'GP %', 'VAT', 'Expenses', 'Salaries', 'Rent Paid', 'Net Profit', 'Transactions'],
+         ...branches.map((b: any) => [b.branch_name, b.sales, b.refunds ?? 0, b.cogs, b.gross_profit, b.gp_percent + '%', b.vat ?? 0, b.expenses, b.salaries ?? 0, b.rent_paid ?? 0, b.net_profit, b.transactions]),
          [],
-         ['TOTAL', totals.sales, totals.refunds ?? 0, totals.cogs, totals.gross_profit, '', totals.expenses, totals.salaries ?? 0, totals.rent_paid ?? 0, totals.net_profit, totals.transactions]],
+         ['TOTAL', totals.sales, totals.refunds ?? 0, totals.cogs, totals.gross_profit, '', totals.vat ?? 0, totals.expenses, totals.salaries ?? 0, totals.rent_paid ?? 0, totals.net_profit, totals.transactions]],
         `branch-consolidation-${from}-${to}`
       );
     }
@@ -421,8 +421,8 @@ export default function ReportsPage() {
       {/* P&L */}
       {tab === 'Profit & Loss' && plData && (
         <div className="space-y-4">
-        <div className="grid grid-cols-1 sm:grid-cols-3 xl:grid-cols-6 gap-4">
-          {[['Revenue', plData.revenue, 'text-blue-600'], ['Refunds', plData.refunds ?? 0, 'text-red-600'], ['COGS', plData.cogs, 'text-red-600'], ['Gross Profit', plData.gross_profit, 'text-green-600'], ['Expenses, Salaries & Rent', plData.total_deductions ?? plData.expenses, 'text-red-600'], ['Net Profit', plData.net_profit, plData.net_profit >= 0 ? 'text-green-600' : 'text-red-600']].map(([label, val, color]) => (
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+          {[['Revenue', plData.revenue, 'text-blue-600'], ['Refunds', plData.refunds ?? 0, 'text-red-600'], ['COGS', plData.cogs, 'text-red-600'], ['Gross Profit', plData.gross_profit, 'text-green-600'], ['VAT', plData.vat?.total ?? 0, 'text-red-600'], ['Expenses, Salaries & Rent', plData.total_deductions ?? plData.expenses, 'text-red-600'], ['Net Profit', plData.net_profit, plData.net_profit >= 0 ? 'text-green-600' : 'text-red-600']].map(([label, val, color]) => (
             <div key={label} className="bg-white rounded-md p-5 shadow-sm border border-gray-100"><p className="text-sm text-gray-500">{label}</p><p className={`text-2xl font-bold mt-1 ${color}`}>{fmt(Number(val) || 0)}</p></div>
           ))}
         </div>
@@ -544,7 +544,7 @@ export default function ReportsPage() {
             <div className="bg-white rounded-md border border-gray-100 shadow-sm overflow-hidden">
               <div className="px-5 py-3 border-b border-gray-100 font-semibold text-sm text-gray-700">P&L — {dailyDate}</div>
               <div className="divide-y divide-gray-50">
-                {[['Sales', dailyData.total_revenue, false], ['Less Refunds', dailyData.total_refunds ?? 0, true], ['Less Cost of Sales', dailyData.cogs, true], ['Gross Profit', dailyData.gross_profit, false], ['Less Expenses', dailyData.total_expenses, true], ['Less Salaries Paid', dailyData.total_salaries ?? 0, true], ['Less Rent Paid', dailyData.total_rent_paid ?? 0, true], ['Profit B/d (Net Profit)', dailyData.net_profit, false]].map(([label, val, neg]) => (
+                {[['Sales', dailyData.total_revenue, false], ['Less Refunds', dailyData.total_refunds ?? 0, true], ['Less Cost of Sales', dailyData.cogs, true], ['Gross Profit', dailyData.gross_profit, false], ['Less VAT', dailyData.vat?.total ?? 0, true], ['Less Expenses', dailyData.total_expenses, true], ['Less Salaries Paid', dailyData.total_salaries ?? 0, true], ['Less Rent Paid', dailyData.total_rent_paid ?? 0, true], ['Profit B/d (Net Profit)', dailyData.net_profit, false]].map(([label, val, neg]) => (
                   <div key={label as string} className="flex justify-between px-5 py-2.5 text-sm">
                     <span className="text-gray-600">{label as string}</span>
                     <span className={`font-semibold ${neg ? 'text-red-600' : Number(val) >= 0 ? 'text-gray-900' : 'text-red-600'}`}>{fmt(Number(val) || 0)}</span>
@@ -579,7 +579,7 @@ export default function ReportsPage() {
             <div className="bg-white rounded-md border border-gray-100 shadow-sm overflow-hidden">
               <div className="px-5 py-3 border-b border-gray-100 font-semibold text-sm text-gray-700">P&L — {monthlyMonth}</div>
               <div className="divide-y divide-gray-50">
-                {[['Sales', monthlyData.total_revenue, false], ['Less Refunds', monthlyData.total_refunds ?? 0, true], ['Less Cost of Sales', monthlyData.cogs, true], ['Gross Profit', monthlyData.gross_profit, false], ['GP %', monthlyData.gross_margin + '%', false], ['Less Expenses', monthlyData.total_expenses, true], ['Less Salaries Paid', monthlyData.total_salaries ?? 0, true], ['Less Rent Paid', monthlyData.total_rent_paid ?? 0, true], ['Profit B/d', monthlyData.net_profit, false]].map(([label, val, neg]) => (
+                {[['Sales', monthlyData.total_revenue, false], ['Less Refunds', monthlyData.total_refunds ?? 0, true], ['Less Cost of Sales', monthlyData.cogs, true], ['Gross Profit', monthlyData.gross_profit, false], ['GP %', monthlyData.gross_margin + '%', false], ['Less VAT', monthlyData.vat?.total ?? 0, true], ['Less Expenses', monthlyData.total_expenses, true], ['Less Salaries Paid', monthlyData.total_salaries ?? 0, true], ['Less Rent Paid', monthlyData.total_rent_paid ?? 0, true], ['Profit B/d', monthlyData.net_profit, false]].map(([label, val, neg]) => (
                   <div key={label as string} className="flex justify-between px-5 py-2.5 text-sm">
                     <span className="text-gray-600">{label as string}</span>
                     <span className={`font-semibold ${neg ? 'text-red-600' : 'text-gray-900'}`}>{typeof val === 'number' ? fmt(val) : val}</span>
@@ -900,8 +900,8 @@ export default function ReportsPage() {
         consolidationData ? (
           <div className="space-y-4">
             {/* Totals */}
-            <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-              {[['Total Sales', consolidationData.totals?.sales, 'text-blue-600'], ['Total Gross Profit', consolidationData.totals?.gross_profit, 'text-green-600'], ['Expenses, Salaries & Rent', consolidationData.totals?.total_deductions ?? consolidationData.totals?.expenses, 'text-red-600'], ['Total Net Profit', consolidationData.totals?.net_profit, consolidationData.totals?.net_profit >= 0 ? 'text-green-600' : 'text-red-600']].map(([label, val, color]) => (
+            <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-5 gap-4">
+              {[['Total Sales', consolidationData.totals?.sales, 'text-blue-600'], ['Total Gross Profit', consolidationData.totals?.gross_profit, 'text-green-600'], ['Total VAT', consolidationData.totals?.vat ?? 0, 'text-red-600'], ['Expenses, Salaries & Rent', consolidationData.totals?.total_deductions ?? consolidationData.totals?.expenses, 'text-red-600'], ['Total Net Profit', consolidationData.totals?.net_profit, consolidationData.totals?.net_profit >= 0 ? 'text-green-600' : 'text-red-600']].map(([label, val, color]) => (
                 <div key={label as string} className="bg-white rounded-md border border-gray-100 p-4 shadow-sm">
                   <p className="text-xs text-gray-500">{label as string}</p>
                   <p className={`text-xl font-bold mt-1 ${color}`}>{fmt(Number(val) || 0)}</p>
@@ -915,9 +915,9 @@ export default function ReportsPage() {
                 Branch Performance — {from} to {to}
               </div>
               <div className="overflow-x-auto">
-                <table className="w-full text-sm min-w-[1100px]">
+                <table className="w-full text-sm min-w-[1200px]">
                   <thead className="bg-gray-50">
-                    <tr>{['Branch','Sales','Refunds','Cost of Sales','Gross Profit','GP %','Expenses','Salaries','Rent Paid','Net Profit','Transactions'].map(h=><th key={h} className="px-4 py-3 text-left text-xs font-semibold text-gray-500 uppercase whitespace-nowrap">{h}</th>)}</tr>
+                    <tr>{['Branch','Sales','Refunds','Cost of Sales','Gross Profit','GP %','VAT','Expenses','Salaries','Rent Paid','Net Profit','Transactions'].map(h=><th key={h} className="px-4 py-3 text-left text-xs font-semibold text-gray-500 uppercase whitespace-nowrap">{h}</th>)}</tr>
                   </thead>
                   <tbody className="divide-y divide-gray-100">
                     {(consolidationData.branches || []).map((b: any) => (
@@ -928,6 +928,7 @@ export default function ReportsPage() {
                         <td className="px-4 py-3 text-red-600">{fmt(b.cogs)}</td>
                         <td className="px-4 py-3 text-green-700 font-medium">{fmt(b.gross_profit)}</td>
                         <td className="px-4 py-3 text-gray-600">{b.gp_percent}%</td>
+                        <td className="px-4 py-3 text-red-600">{fmt(b.vat ?? 0)}</td>
                         <td className="px-4 py-3 text-red-600">{fmt(b.expenses)}</td>
                         <td className="px-4 py-3 text-red-600">{fmt(b.salaries ?? 0)}</td>
                         <td className="px-4 py-3 text-red-600">{fmt(b.rent_paid ?? 0)}</td>
@@ -944,6 +945,7 @@ export default function ReportsPage() {
                         <td className="px-4 py-3 text-red-600">{fmt(consolidationData.totals.cogs)}</td>
                         <td className="px-4 py-3 text-green-700">{fmt(consolidationData.totals.gross_profit)}</td>
                         <td className="px-4 py-3">"</td>
+                        <td className="px-4 py-3 text-red-600">{fmt(consolidationData.totals.vat ?? 0)}</td>
                         <td className="px-4 py-3 text-red-600">{fmt(consolidationData.totals.expenses)}</td>
                         <td className="px-4 py-3 text-red-600">{fmt(consolidationData.totals.salaries ?? 0)}</td>
                         <td className="px-4 py-3 text-red-600">{fmt(consolidationData.totals.rent_paid ?? 0)}</td>

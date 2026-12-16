@@ -130,8 +130,39 @@ class VatTotalsTest extends TestCase
         $this->assertVat($week['vat'], 7.75, 1.55, 42);
         $month = $this->report('reports/financial-summary?period=monthly&month=2027-03');
         $this->assertVat($month['vat'], 10.85, 1.55, 62);
-        // Shown beside the profit, not taken off it: 6 beef sold and kept and 2 bread, less what they cost.
-        $this->assertEqualsWithDelta(6 * 11.55 + 2 - 8 * 0.5, $month['profit_bd'], 0.0001);
+    }
+
+    /**
+     * Six beef sold and kept and two bread, less what they cost and $9.30 VAT.
+     * Every report takes the VAT off its net profit, and shows it on the way.
+     */
+    public function test_net_profit_is_after_vat_on_every_report(): void
+    {
+        $this->aMonthOfSales();
+        $gross = 6 * 11.55 + 2 - 8 * 0.5;
+        $net = $gross - 9.3;
+        $range = 'date_from=2027-03-01&date_to=2027-03-31';
+
+        $summary = $this->report('reports/financial-summary?period=monthly&month=2027-03');
+        $this->assertEqualsWithDelta($gross, $summary['gross_profit'], 0.0001);
+        $this->assertEqualsWithDelta(9.3, $summary['less_vat'], 0.0001);
+        $this->assertEqualsWithDelta($net, $summary['profit_bd'], 0.0001);
+        $this->assertEqualsWithDelta($summary['gross_profit'] - $summary['less_deductions'], $summary['profit_bd'], 0.0001);
+
+        $this->assertEqualsWithDelta($net, $this->report("reports/profit-loss?{$range}")['net_profit'], 0.0001);
+        $this->assertEqualsWithDelta($net, $this->report('reports/monthly?month=2027-03')['net_profit'], 0.0001);
+        // Monday: four sold, $6.20 of it VAT, before any was refunded.
+        $this->assertEqualsWithDelta(40 - 2, $this->report('reports/daily?date=2027-03-15')['net_profit'], 0.0001);
+        $this->assertEqualsWithDelta(40 - 2, $this->report("end-of-day/summary?date=2027-03-15&branch_id={$this->branch->id}")['net_profit'], 0.0001);
+
+        foreach (["reports/branch-comparison?{$range}" => 'rows', "reports/branch-consolidation?{$range}" => 'branches'] as $path => $rows) {
+            $report = $this->report($path);
+            $main = collect($report[$rows])->firstWhere('branch_id', $this->branch->id);
+            $this->assertEqualsWithDelta(9.3, $main['vat'], 0.005, $path);
+            $this->assertEqualsWithDelta($net, $main['net_profit'], 0.005, $path);
+            $this->assertEqualsWithDelta(9.3, $report['totals']['vat'], 0.005, $path);
+            $this->assertEqualsWithDelta($net, $report['totals']['net_profit'], 0.005, $path);
+        }
     }
 
     public function test_the_reports_and_day_end_give_the_same_vat(): void
@@ -156,6 +187,10 @@ class VatTotalsTest extends TestCase
             $this->assertStringContainsString('"Less VAT on Refunds",1.55', $csv);
             $this->assertStringContainsString('"VAT Total",9.30', $csv);
             $this->assertStringContainsString('"Sales before VAT",62.00', $csv);
+            // 67.30 gross less 9.30 VAT, with no expenses.
+            $this->assertStringContainsString('"Less VAT",9.30', $csv);
+            $this->assertStringContainsString('"Total Deductions",9.30', $csv);
+            $this->assertStringContainsString('"Profit B/d",58.00', $csv);
         }
         $csv = $this->actingAs($this->admin)->get('/api/reports/daily/csv?date=2027-03-15')->assertOk()->streamedContent();
         $this->assertStringContainsString('"VAT Total",6.20', $csv);

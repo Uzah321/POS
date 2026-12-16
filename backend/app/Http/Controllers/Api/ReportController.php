@@ -99,7 +99,7 @@ class ReportController extends BaseApiController
             ->groupBy('sales.branch_id')
             ->selectRaw('sales.branch_id, ' . self::REFUND_TOTALS_SQL)
             ->get()
-            ->mapWithKeys(fn($row) => [$row->branch_id => ['amount' => (float) $row->amount, 'cost' => (float) $row->cost]]);
+            ->mapWithKeys(fn($row) => [$row->branch_id => ['amount' => (float) $row->amount, 'cost' => (float) $row->cost, 'vat' => (float) $row->vat]]);
     }
 
     private const REFUND_TOTALS_SQL = 'COALESCE(SUM(refund_items.amount), 0) as amount, '
@@ -620,8 +620,9 @@ class ReportController extends BaseApiController
         $refunds = $this->refundsFor($branchId, $businessType, $request->date_from, $request->date_to);
         $cogs   -= $refunds['cost'];
 
+        $vat         = $this->vatFor($branchId, $businessType, $request->date_from, $request->date_to, $refunds);
         $grossProfit = $revenue - $refunds['amount'] - $cogs;
-        $netProfit   = $grossProfit - $costs['total'];
+        $netProfit   = $grossProfit - $vat['total'] - $costs['total'];
 
         return $this->success([
             'revenue'       => $revenue,
@@ -635,7 +636,7 @@ class ReportController extends BaseApiController
             'total_deductions' => $costs['total'],
             'net_profit'    => $netProfit,
             'net_margin'    => $revenue > 0 ? round(($netProfit / $revenue) * 100, 2) : 0,
-            'vat'           => $this->vatFor($branchId, $businessType, $request->date_from, $request->date_to, $refunds),
+            'vat'           => $vat,
         ]);
     }
 
@@ -688,8 +689,9 @@ class ReportController extends BaseApiController
             ->whereShopDays('shift_end', $date, $date)->get();
 
         $totalRevenue = $sales->sum('total');
+        $vat          = $this->vatFor($branchId, $businessType, $date, $date, $refunds);
         $grossProfit  = $totalRevenue - $refunds['amount'] - $cogs;
-        $netProfit    = $grossProfit - $costs['total'];
+        $netProfit    = $grossProfit - $vat['total'] - $costs['total'];
 
         return $this->success([
             'date'               => $date,
@@ -707,7 +709,7 @@ class ReportController extends BaseApiController
             'cogs'               => $cogs,
             'gross_profit'       => $grossProfit,
             'net_profit'         => $netProfit,
-            'vat'                => $this->vatFor($branchId, $businessType, $date, $date, $refunds),
+            'vat'                => $vat,
             'top_products'       => $topProducts,
             'cashier_breakdown'  => $cashierBreakdown,
             'shift_ends'         => $shiftEnds,
@@ -755,8 +757,9 @@ class ReportController extends BaseApiController
         }
 
         $revenue     = $sales->sum('total');
+        $vat         = $this->vatFor($branchId, $businessType, $from, $to, $refunds);
         $grossProfit = $revenue - $refunds['amount'] - $cogs;
-        $netProfit   = $grossProfit - $costs['total'];
+        $netProfit   = $grossProfit - $vat['total'] - $costs['total'];
 
         return $this->success([
             'month'              => $month,
@@ -774,7 +777,7 @@ class ReportController extends BaseApiController
             'total_deductions'   => $costs['total'],
             'net_profit'         => $netProfit,
             'net_margin'         => $revenue > 0 ? round(($netProfit / $revenue) * 100, 2) : 0,
-            'vat'                => $this->vatFor($branchId, $businessType, $from, $to, $refunds),
+            'vat'                => $vat,
             'daily_breakdown'    => $dailyBreakdown,
             'cashier_breakdown'  => $cashierBreakdown,
             'payment_breakdown'  => $paymentBreakdown,
@@ -1153,7 +1156,7 @@ class ReportController extends BaseApiController
     /**
      * GET /reports/financial-summary
      * Returns P&L in the standard format:
-     * Sales → Less CoS → Gross Profit → %GP → Less Deductions → Profit B/d
+     * Sales → Less CoS → Gross Profit → %GP → Less Deductions (VAT, then costs) → Profit B/d
      * Supports period=daily|weekly|monthly and date/month params.
      */
     public function financialSummary(Request $request): \Illuminate\Http\JsonResponse|\Symfony\Component\HttpFoundation\StreamedResponse
@@ -1201,16 +1204,15 @@ class ReportController extends BaseApiController
             ->map(fn($row) => ['method' => $row->method, 'total' => (float) $row->total])
             ->keyBy('method');
 
+        $vat         = $this->vatFor($branchId, $businessType, $from, $to, $refunds);
         $grossProfit = $revenue - $refunds['amount'] - $cogs;
-        $netProfit   = $grossProfit - $costs['total'];
+        $netProfit   = $grossProfit - $vat['total'] - $costs['total'];
         $gpPercent   = $revenue > 0 ? round(($grossProfit / $revenue) * 100, 2) : 0;
 
         // Daily breakdown for charts
         $dailyBreakdown = $sales->groupBy(fn($s) => ShopTime::local($s->completed_at)->toDateString())
             ->map(fn($g, $d) => ['date' => $d, 'transactions' => $g->count(), 'revenue' => $g->sum('total')])
             ->values()->sortBy('date')->values();
-
-        $vat = $this->vatFor($branchId, $businessType, $from, $to, $refunds);
 
         if ($request->export === 'csv') {
             return $this->exportFinancialCsv($from, $to, $revenue, $refunds['amount'], $cogs, $grossProfit, $gpPercent, $costs, $netProfit, $vat, $dailyBreakdown);
@@ -1226,7 +1228,8 @@ class ReportController extends BaseApiController
             'less_cost_of_sales'=> $cogs,
             'gross_profit'      => $grossProfit,
             'gp_percent'        => $gpPercent,
-            'less_deductions'   => $costs['total'],
+            'less_vat'          => $vat['total'],
+            'less_deductions'   => $vat['total'] + $costs['total'],
             'less_expenses'     => $costs['expenses'],
             'less_salaries'     => $costs['salaries'],
             'less_rent_paid'    => $costs['rent'],
@@ -1259,15 +1262,16 @@ class ReportController extends BaseApiController
             $sales = Sale::revenueCounted()
                 ->where('branch_id', $branch->id)
                 ->whereShopDays('completed_at', $from, $to)
-                ->get(['id', 'total']);
+                ->get(['id', 'total', 'tax_amount']);
 
-            $refunds = $refundsByBranch->get($branch->id, ['amount' => 0.0, 'cost' => 0.0]);
+            $refunds = $refundsByBranch->get($branch->id, ['amount' => 0.0, 'cost' => 0.0, 'vat' => 0.0]);
             $revenue = (float) $sales->sum('total');
             $cogs    = $this->calculateCogs($sales->pluck('id')) - $refunds['cost'];
             $costs = $costsByBranch->get($branch->id, OperatingCosts::none());
 
+            $vat         = SalesVat::figures((float) $sales->sum('tax_amount'), $refunds['vat'], $revenue - $refunds['amount'])['total'];
             $grossProfit = $revenue - $refunds['amount'] - $cogs;
-            $netProfit   = $grossProfit - $costs['total'];
+            $netProfit   = $grossProfit - $vat - $costs['total'];
 
             return [
                 'branch_id'          => $branch->id,
@@ -1276,6 +1280,7 @@ class ReportController extends BaseApiController
                 'refunds'            => $refunds['amount'],
                 'gross_profit'       => $grossProfit,
                 'gp_percent'         => $revenue > 0 ? round(($grossProfit / $revenue) * 100, 2) : 0,
+                'vat'                => $vat,
                 'expenses'           => $costs['expenses'],
                 'salaries'           => $costs['salaries'],
                 'rent_paid'          => $costs['rent'],
@@ -1289,6 +1294,7 @@ class ReportController extends BaseApiController
             'revenue'           => (float) $rows->sum('revenue'),
             'refunds'           => (float) $rows->sum('refunds'),
             'gross_profit'      => (float) $rows->sum('gross_profit'),
+            'vat'               => (float) $rows->sum('vat'),
             'expenses'          => (float) $rows->sum('expenses'),
             'salaries'          => (float) $rows->sum('salaries'),
             'rent_paid'         => (float) $rows->sum('rent_paid'),
@@ -1324,9 +1330,9 @@ class ReportController extends BaseApiController
         $refunds     = $this->refundsFor($branchId, $businessType, $date, $date);
         $cogs        = $this->calculateCogs($sales->pluck('id')) - $refunds['cost'];
         $revenue     = (float) $sales->sum('total');
-        $grossProfit = $revenue - $refunds['amount'] - $cogs;
-        $netProfit   = $grossProfit - $costs['total'];
         $vat         = $this->vatFor($branchId, $businessType, $date, $date, $refunds);
+        $grossProfit = $revenue - $refunds['amount'] - $cogs;
+        $netProfit   = $grossProfit - $vat['total'] - $costs['total'];
 
         $callback = function () use ($sales, $date, $revenue, $refunds, $cogs, $grossProfit, $costs, $netProfit, $vat) {
             $f = fopen('php://output', 'w');
@@ -1338,7 +1344,7 @@ class ReportController extends BaseApiController
             fputcsv($f, ['Less Cost of Sales', number_format($cogs, 2)]);
             fputcsv($f, ['Gross Profit', number_format($grossProfit, 2)]);
             fputcsv($f, ['% GP', $revenue > 0 ? round(($grossProfit / $revenue) * 100, 2) . '%' : '0%']);
-            $this->writeDeductionRows($f, $costs);
+            $this->writeDeductionRows($f, $costs, $vat);
             fputcsv($f, ['Profit B/d', number_format($netProfit, 2)]);
             fputcsv($f, []);
             $this->writeVatRows($f, $vat);
@@ -1383,9 +1389,9 @@ class ReportController extends BaseApiController
         $refunds  = $this->refundsFor($branchId, $businessType, $from, $to);
         $cogs     = $this->calculateCogs($sales->pluck('id')) - $refunds['cost'];
         $revenue  = (float) $sales->sum('total');
-        $gross    = $revenue - $refunds['amount'] - $cogs;
-        $net      = $gross - $costs['total'];
         $vat      = $this->vatFor($branchId, $businessType, $from, $to, $refunds);
+        $gross    = $revenue - $refunds['amount'] - $cogs;
+        $net      = $gross - $vat['total'] - $costs['total'];
 
         $dailyBreakdown = $sales->groupBy(fn($s) => ShopTime::local($s->completed_at)->toDateString())
             ->map(fn($g, $d) => ['date' => $d, 'transactions' => $g->count(), 'revenue' => $g->sum('total')])
@@ -1406,7 +1412,7 @@ class ReportController extends BaseApiController
             fputcsv($f, ['Less Cost of Sales', number_format($cogs, 2)]);
             fputcsv($f, ['Gross Profit', number_format($gross, 2)]);
             fputcsv($f, ['% GP', $revenue > 0 ? round(($gross / $revenue) * 100, 2) . '%' : '0%']);
-            $this->writeDeductionRows($f, $costs);
+            $this->writeDeductionRows($f, $costs, $vat);
             fputcsv($f, ['Profit B/d', number_format($net, 2)]);
             fputcsv($f, []);
             $this->writeVatRows($f, $vat);
@@ -1437,7 +1443,7 @@ class ReportController extends BaseApiController
             ->when($businessType, fn($q) => $this->scopeSalesToBusinessType($q, $businessType))
             ->whereShopDays('completed_at', $from, $to)
             ->groupBy('branch_id')
-            ->selectRaw('branch_id, SUM(total) as revenue, COUNT(*) as transactions')
+            ->selectRaw('branch_id, SUM(total) as revenue, SUM(tax_amount) as vat, COUNT(*) as transactions')
             ->get()->keyBy('branch_id');
 
         $cogsByBranch = SaleItem::join('sales', 'sales.id', '=', 'sale_items.sale_id')
@@ -1453,14 +1459,15 @@ class ReportController extends BaseApiController
 
         $result = [];
         foreach ($branches as $branch) {
-            $refunds      = $refundsByBranch->get($branch->id, ['amount' => 0.0, 'cost' => 0.0]);
+            $refunds      = $refundsByBranch->get($branch->id, ['amount' => 0.0, 'cost' => 0.0, 'vat' => 0.0]);
             $revenue      = (float) ($revenueByBranch->get($branch->id)->revenue ?? 0);
             $transactions = (int) ($revenueByBranch->get($branch->id)->transactions ?? 0);
             $cogs         = (float) ($cogsByBranch->get($branch->id)->cogs ?? 0) - $refunds['cost'];
             $costs        = $costsByBranch->get($branch->id, OperatingCosts::none());
 
+            $vat   = SalesVat::figures((float) ($revenueByBranch->get($branch->id)->vat ?? 0), $refunds['vat'], $revenue - $refunds['amount'])['total'];
             $gross = $revenue - $refunds['amount'] - $cogs;
-            $net   = $gross - $costs['total'];
+            $net   = $gross - $vat - $costs['total'];
 
             $result[] = [
                 'branch_id'    => $branch->id,
@@ -1470,6 +1477,7 @@ class ReportController extends BaseApiController
                 'cogs'         => round($cogs, 2),
                 'gross_profit' => round($gross, 2),
                 'gp_percent'   => $revenue > 0 ? round(($gross / $revenue) * 100, 2) : 0,
+                'vat'          => round($vat, 2),
                 'expenses'     => round($costs['expenses'], 2),
                 'salaries'     => round($costs['salaries'], 2),
                 'rent_paid'    => round($costs['rent'], 2),
@@ -1484,6 +1492,7 @@ class ReportController extends BaseApiController
             'refunds'      => round(array_sum(array_column($result, 'refunds')), 2),
             'cogs'         => round(array_sum(array_column($result, 'cogs')), 2),
             'gross_profit' => round(array_sum(array_column($result, 'gross_profit')), 2),
+            'vat'          => round(array_sum(array_column($result, 'vat')), 2),
             'expenses'     => round(array_sum(array_column($result, 'expenses')), 2),
             'salaries'     => round(array_sum(array_column($result, 'salaries')), 2),
             'rent_paid'    => round(array_sum(array_column($result, 'rent_paid')), 2),
@@ -1495,13 +1504,14 @@ class ReportController extends BaseApiController
         return $this->success(compact('result', 'totals', 'from', 'to') + ['branches' => $result]);
     }
 
-    /** "Less ..." lines of a P&L CSV: each deduction on its own line, then their total. */
-    private function writeDeductionRows($f, array $costs): void
+    /** "Less ..." lines of a P&L CSV between Gross Profit and Profit B/d: each deduction on its own line, then their total. */
+    private function writeDeductionRows($f, array $costs, array $vat): void
     {
+        fputcsv($f, ['Less VAT', number_format($vat['total'], 2)]);
         fputcsv($f, ['Less Expenses', number_format($costs['expenses'], 2)]);
         fputcsv($f, ['Less Salaries', number_format($costs['salaries'], 2)]);
         fputcsv($f, ['Less Rent Paid', number_format($costs['rent'], 2)]);
-        fputcsv($f, ['Total Deductions', number_format($costs['total'], 2)]);
+        fputcsv($f, ['Total Deductions', number_format($vat['total'] + $costs['total'], 2)]);
     }
 
     /** The VAT lines of a report's CSV, under its profit and loss. */
@@ -1531,7 +1541,7 @@ class ReportController extends BaseApiController
             fputcsv($f, ['Less Cost of Sales', number_format($cogs, 2)]);
             fputcsv($f, ['Gross Profit', number_format($grossProfit, 2)]);
             fputcsv($f, ['% GP', $gpPercent . '%']);
-            $this->writeDeductionRows($f, $costs);
+            $this->writeDeductionRows($f, $costs, $vat);
             fputcsv($f, ['Profit B/d', number_format($netProfit, 2)]);
             fputcsv($f, []);
             $this->writeVatRows($f, $vat);

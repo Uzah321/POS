@@ -13,6 +13,9 @@ namespace App\Support;
  *
  * It is the VAT on sales only: VAT the shop paid its own suppliers isn't
  * recorded anywhere, so it isn't taken off.
+ *
+ * The shop collects this for ZIMRA rather than keeping it, so every report
+ * takes `total` off its Net Profit. Gross Profit still has it in, as sales do.
  */
 final class SalesVat
 {

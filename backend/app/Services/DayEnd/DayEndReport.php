@@ -104,6 +104,7 @@ class DayEndReport
             ->join('sale_items', 'sale_items.id', '=', 'refund_items.sale_item_id')
             ->whereIn('refund_items.refund_id', $refundRows->pluck('id'))
             ->selectRaw(SalesVat::REFUNDED_SQL . ' as vat')->value('vat');
+        $vat = SalesVat::figures((float) $sales->sum(fn ($s) => (float) $s->tax_amount), $refundedVat, $totalSales - $refunds['amount']);
 
         $report = [
             'date'               => $date,
@@ -133,7 +134,7 @@ class DayEndReport
             'refunds_in_cash'    => $refunds['cash'],
             'refunds_as_points'  => $refunds['points'],
             // The VAT inside the day's sales, less the VAT in what was refunded.
-            'vat'                => SalesVat::figures((float) $sales->sum(fn ($s) => (float) $s->tax_amount), $refundedVat, $totalSales - $refunds['amount']),
+            'vat'                => $vat,
             // Cash that should be in the drawers: each currency's cash taken, less cash paid back,
             // plus or minus exchanges — added up in USD at one set of rates.
             'expected_cash'      => $drawer['expected_base'],
@@ -148,7 +149,7 @@ class DayEndReport
             'total_deductions'   => $costs['total'],
             'cogs'               => $cogs,
             'gross_profit'       => $grossProfit,
-            'net_profit'         => $grossProfit - $costs['total'],
+            'net_profit'         => $grossProfit - $vat['total'] - $costs['total'],
             'net_revenue'        => $totalSales - $refunds['amount'] - $costs['total'],
             'cashier_breakdown'  => $sales->groupBy('user_id')->map(fn ($group) => [
                 'user_id'      => $group->first()->user_id,

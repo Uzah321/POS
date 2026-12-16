@@ -47,7 +47,7 @@ export function VatPanel({ vat, period }: { vat?: VatFigures | null; period?: Re
         <div className="flex justify-between px-6 py-3"><span className="text-gray-700">Sales before VAT</span><span className="font-semibold tabular-nums text-gray-700">{format(vat.net_sales)}</span></div>
       </div>
       <div className="px-6 py-3 border-t border-gray-100 bg-gray-50 space-y-1">
-        <p className="text-xs text-gray-500">Your prices include this VAT. It has not been taken off the profit.</p>
+        <p className="text-xs text-gray-500">Your prices include this VAT. Net Profit is worked out after taking it off.</p>
         {taxOff && vat.total === 0 && <TaxOffNote />}
       </div>
     </div>

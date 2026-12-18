@@ -10,6 +10,7 @@ import { useCurrencyStore } from '../stores/currencyStore';
 import { useAuthStore } from '../stores/authStore';
 import { Building2, CheckCircle2, FileSpreadsheet, Info, Loader2, Printer } from 'lucide-react';
 import jsPDF from 'jspdf';
+import { piecesAndKg } from '../lib/weighed';
 import autoTable from 'jspdf-autotable';
 import {
   type CashCount, type DayEndReport, cashCount, dayStatus, downloadDayEndExcel, fetchDayEndReport, salesAfterRefunds,
@@ -242,6 +243,22 @@ function downloadDayEndPdf(opts: { companyName: string; report: DayEndReport; ca
       margin: { left: margin, right: margin },
       head: [['Cashier', 'Transactions', 'Sales']],
       body: r.cashier_breakdown.map((c) => [c.cashier ?? c.username ?? '-', String(c.transactions), format(c.revenue)]),
+      theme: 'grid',
+      styles: { font: 'helvetica', fontSize: 9, cellPadding: 5 },
+      headStyles: { fillColor: [30, 41, 59], textColor: 255, fontStyle: 'bold' },
+      columnStyles: { 1: { halign: 'right' }, 2: { halign: 'right' } },
+    });
+    y = lastY() + 20;
+  }
+
+  // Each product's own quantity — the kg of Commercial Blade, not a lump of every sale's weights.
+  if ((r.items ?? []).length > 0) {
+    section('Products Sold', y);
+    autoTable(doc, {
+      startY: y + 8,
+      margin: { left: margin, right: margin },
+      head: [['Product', 'Quantity', 'Sold for']],
+      body: (r.items ?? []).map((it) => [it.name, piecesAndKg(it.pieces ?? it.quantity, it.kg ?? 0), format(it.total)]),
       theme: 'grid',
       styles: { font: 'helvetica', fontSize: 9, cellPadding: 5 },
       headStyles: { fillColor: [30, 41, 59], textColor: 255, fontStyle: 'bold' },
@@ -559,6 +576,35 @@ export default function DayEndPage() {
                   ))}
                 </tbody>
               </table>
+            </div>
+          )}
+
+          {/* Products Sold — each product's own quantity, weighed ones in kg */}
+          {(summary.items?.length ?? 0) > 0 && (
+            <div className="bg-white rounded-md border border-gray-200 overflow-hidden">
+              <div className="px-5 py-3 border-b border-gray-100 font-medium text-gray-700 text-sm">
+                Products Sold <span className="text-xs text-gray-400 font-normal">— each product's own quantity; weighed items in kg</span>
+              </div>
+              <div className="max-h-96 overflow-y-auto">
+                <table className="w-full text-sm">
+                  <thead className="bg-gray-50 text-xs text-gray-500 uppercase sticky top-0">
+                    <tr>
+                      <th className="px-4 py-2 text-left">Product</th>
+                      <th className="px-4 py-2 text-right">Quantity</th>
+                      <th className="px-4 py-2 text-right">Sold for</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-gray-100">
+                    {(summary.items ?? []).map((it, i) => (
+                      <tr key={i}>
+                        <td className="px-4 py-2">{it.name}</td>
+                        <td className="px-4 py-2 text-right font-semibold tabular-nums whitespace-nowrap">{piecesAndKg(it.pieces ?? it.quantity, it.kg ?? 0)}</td>
+                        <td className="px-4 py-2 text-right">{format(it.total)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
             </div>
           )}
 

@@ -199,7 +199,8 @@ class DayEndReportTest extends TestCase
         $this->assertEqualsWithDelta($r['total_sales'], array_sum(array_column($r['sales'], 'total')), 0.0001);
         $this->assertSame('S1', $r['sales'][0]['reference']);
         $this->assertSame('Cash', $r['sales'][0]['payments'][0]['label']);
-        $this->assertSame([['name' => 'Bread', 'sku' => 'BRD', 'quantity' => 5, 'total' => 5]], $r['items']);
+        // Bread is counted by the piece: no kg.
+        $this->assertSame([['name' => 'Bread', 'sku' => 'BRD', 'quantity' => 5, 'pieces' => 5, 'kg' => 0, 'total' => 5]], $r['items']);
         $this->assertEqualsWithDelta(1, $r['refunds'][0]['in_cash'], 0.0001);
         $this->assertEqualsWithDelta($r['total_refunds'], array_sum(array_column($r['refunds'], 'amount')), 0.0001);
         $this->assertSame('Bread delivery', $r['expenses'][0]['description']);

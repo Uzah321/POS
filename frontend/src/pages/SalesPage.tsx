@@ -15,7 +15,8 @@ import { format } from 'date-fns';
 import toast from 'react-hot-toast';
 import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
-import { exportToExcel } from '../utils/excel';
+import { exportToExcelMultiSheet } from '../utils/excel';
+import { isWeighed, piecesAndKg, qtyText } from '../lib/weighed';
 
 const STATUS_COLORS: Record<string, string> = {
   completed: 'bg-green-100 text-green-700',
@@ -107,7 +108,7 @@ function RefundModal({ sale, onClose, formatAmount }: { sale: any; onClose: () =
                   return (
                     <tr key={item.id} className={max === 0 ? 'opacity-40' : ''}>
                       <td className="px-3 py-2">{item.product?.name}</td>
-                      <td className="px-3 py-2 text-right text-gray-500">{item.quantity}</td>
+                      <td className="px-3 py-2 text-right text-gray-500 whitespace-nowrap">{qtyText(parseFloat(item.quantity) || 0, isWeighed(item))}</td>
                       <td className="px-3 py-2 text-right text-gray-500">{max}</td>
                       <td className="px-3 py-2 text-right">
                         <input
@@ -173,6 +174,8 @@ export default function SalesPage() {
   const [openMenuId, setOpenMenuId] = useState<number | null>(null);
   const menuRef = useRef<HTMLDivElement>(null);
   const [showExportMenu, setShowExportMenu] = useState(false);
+  // The Products sold table above the list: each product's own quantity and kg for the period.
+  const [showProductsSold, setShowProductsSold] = useState(true);
   const [exporting, setExporting] = useState(false);
   const exportMenuRef = useRef<HTMLDivElement>(null);
   const { hasPermission, hasRole } = useAuthStore();
@@ -279,52 +282,58 @@ export default function SalesPage() {
   };
   const round3 = (n: number) => Math.round(n * 1000) / 1000;
 
-  // Units on a sale (sum of line quantities — weighed items can be fractional).
-  const saleQty = (s: any): number =>
-    round3(shownItems(s).reduce((sum: number, it: any) => sum + (parseFloat(it.quantity) || 0), 0));
+  // A line's own quantity: "2.000 kg" weighed, "2" by the piece. Each product
+  // keeps its own — a sale's lines are never added up into one lump of mixed
+  // weights (2 kg chicken + 1 kg blade + 2 kg super blade is not "5").
+  const lineQty = (it: any): string => qtyText(parseFloat(it.quantity) || 0, isWeighed(it));
   const lineTotal = (s: any): number =>
     shownItems(s).reduce((sum: number, it: any) => sum + (parseFloat(it.total) || 0), 0);
 
-  const exportHead = productFocus
-    ? ['Reference', 'Date', 'Product', 'Qty', 'Unit Price', 'Line Total', 'Customer', 'Cashier', 'Sale Total', 'Status']
-    : ['Reference', 'Date', 'Items', 'Qty', 'Customer', 'Cashier', 'Total', 'Status'];
+  // One row per product on each sale, with its own quantity and unit, so a
+  // spreadsheet can add up the kg of any one product.
+  const exportHead = ['Reference', 'Date', 'Product', 'Qty', 'Unit', 'Unit Price', 'Line Total', 'Customer', 'Cashier', 'Sale Total', 'Status'];
 
   const saleExportRows = (s: any): any[][] => {
     const date = format(new Date(s.created_at), 'dd MMM yyyy HH:mm');
-    if (productFocus) {
-      return shownItems(s).map((it: any) => [
-        s.reference, date, it.product?.name ?? '', round3(parseFloat(it.quantity) || 0),
-        formatAmount(parseFloat(it.label_price ?? it.unit_price)), formatAmount(parseFloat(it.total)),
-        s.customer?.name || 'Walk-in', s.cashier?.name || '', formatAmount(parseFloat(s.total)), s.status,
-      ]);
-    }
-    const items: any[] = s.items || [];
-    const itemNames = items.map((it: any) => it.product?.name).filter(Boolean).join(', ') || `${s.items_count || items.length || 0} items`;
-    return [[
-      s.reference,
-      date,
-      itemNames,
-      saleQty(s),
-      s.customer?.name || 'Walk-in',
-      s.cashier?.name || '',
-      formatAmount(parseFloat(s.total)),
-      s.status,
-    ]];
+    const who = [s.customer?.name || 'Walk-in', s.cashier?.name || '', formatAmount(parseFloat(s.total)), s.status];
+    const items = shownItems(s);
+    if (items.length === 0) return [[s.reference, date, `${s.items_count || 0} items`, '', '', '', '', ...who]];
+    return items.map((it: any) => [
+      s.reference, date, it.product?.name ?? '', round3(parseFloat(it.quantity) || 0), isWeighed(it) ? 'kg' : 'pcs',
+      formatAmount(parseFloat(it.label_price ?? it.unit_price)), formatAmount(parseFloat(it.total)), ...who,
+    ]);
   };
 
+  // Each product's own total for the period: pieces, and kg weighed.
+  const productQty = (p: any): string => piecesAndKg(p.pieces ?? p.quantity, p.kg ?? 0);
   const productSummaryLine = (): string =>
-    (data?.summary?.products ?? []).map((p: any) => `${p.name}: ${p.quantity} sold (${formatAmount(p.amount)})`).join('  ·  ');
+    (data?.summary?.products ?? []).map((p: any) => `${p.name}: ${productQty(p)} sold (${formatAmount(p.amount)})`).join('  ·  ');
 
   const handleExportExcel = async () => {
     setShowExportMenu(false);
     setExporting(true);
     try {
       const sales = await fetchAllFilteredSales();
-      exportToExcel(
+      const products: any[] = data?.summary?.products ?? [];
+      exportToExcelMultiSheet(
         [
-          ...(productFocus ? [[focusLabel, dateRangeLabel, productSummaryLine()], []] : []),
-          exportHead,
-          ...sales.flatMap(saleExportRows),
+          {
+            name: 'Sales',
+            rows: [
+              ...(productFocus ? [[focusLabel, dateRangeLabel, productSummaryLine()], []] : []),
+              exportHead,
+              ...sales.flatMap(saleExportRows),
+            ],
+          },
+          ...(products.length > 0 ? [{
+            name: 'Products sold',
+            rows: [
+              ['Product', 'SKU', 'Pieces', 'Weight (kg)', 'Sold for', 'Sales', 'Refunded'],
+              ...products.map((p: any) => [p.name, p.sku ?? '', p.pieces || '', p.kg || '', formatAmount(p.amount), p.sales, p.refunded_qty || '']),
+              [],
+              [dateRangeLabel],
+            ],
+          }] : []),
         ],
         `sales-history-${format(new Date(), 'yyyy-MM-dd')}`
       );
@@ -348,61 +357,75 @@ export default function SalesPage() {
       const pageWidth = doc.internal.pageSize.getWidth();
       const margin = 40;
 
+      // The dark header and the page footer, on every page of both tables.
+      const drawPage = () => {
+        doc.setFillColor(30, 41, 59);
+        doc.rect(0, 0, pageWidth, 70, 'F');
+        doc.setTextColor(255, 255, 255);
+        doc.setFont('helvetica', 'bold');
+        doc.setFontSize(18);
+        doc.text(companyName, margin, 32);
+        doc.setFont('helvetica', 'normal');
+        doc.setFontSize(10);
+        doc.setTextColor(203, 213, 225);
+        doc.text(`Sales History Report  ·  ${dateRangeLabel}${branchName ? `  ·  ${branchName}` : ''}${focusLabel ? `  ·  ${focusLabel}` : ''}`, margin, 50);
+        if (productFocus) {
+          doc.setFont('helvetica', 'bold');
+          doc.setTextColor(255, 255, 255);
+          doc.text(productSummaryLine(), margin, 63);
+          doc.setFont('helvetica', 'normal');
+          doc.setTextColor(203, 213, 225);
+        }
+
+        doc.setFontSize(9);
+        doc.text(`Generated: ${generatedAt.toLocaleDateString()} ${generatedAt.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`, pageWidth - margin, 32, { align: 'right' });
+        doc.text(`${sales.length} sale${sales.length !== 1 ? 's' : ''}`, pageWidth - margin, 46, { align: 'right' });
+
+        const pageCount = doc.getNumberOfPages();
+        const pageHeight = doc.internal.pageSize.getHeight();
+        doc.setDrawColor(225, 228, 232);
+        doc.line(margin, pageHeight - 40, pageWidth - margin, pageHeight - 40);
+        doc.setFont('helvetica', 'normal');
+        doc.setFontSize(8);
+        doc.setTextColor(148, 163, 184);
+        doc.text(`Page ${doc.getCurrentPageInfo().pageNumber} of ${pageCount}`, pageWidth - margin, pageHeight - 24, { align: 'right' });
+        doc.text(`Generated by ${productFullName()}`, margin, pageHeight - 24);
+      };
+      const tableLook = {
+        margin: { left: margin, right: margin, top: 90, bottom: 50 },
+        theme: 'grid' as const,
+        styles: { font: 'helvetica', fontSize: 9, cellPadding: 6, lineColor: [225, 228, 232] as [number, number, number], lineWidth: 0.5 },
+        headStyles: { fillColor: [30, 41, 59] as [number, number, number], textColor: 255, fontStyle: 'bold' as const, halign: 'left' as const },
+        alternateRowStyles: { fillColor: [248, 250, 252] as [number, number, number] },
+      };
       autoTable(doc, {
+        ...tableLook,
         head: [exportHead],
         body: sales.flatMap(saleExportRows),
         startY: 90,
-        margin: { left: margin, right: margin, bottom: 50 },
-        theme: 'grid',
-        styles: { font: 'helvetica', fontSize: 9, cellPadding: 6, lineColor: [225, 228, 232], lineWidth: 0.5 },
-        headStyles: { fillColor: [30, 41, 59], textColor: 255, fontStyle: 'bold', halign: 'left' },
-        alternateRowStyles: { fillColor: [248, 250, 252] },
-        columnStyles: productFocus ? {
+        columnStyles: {
           0: { cellWidth: 90, font: 'courier', fontSize: 8 },
-          3: { cellWidth: 40, halign: 'right', fontStyle: 'bold' },
-          4: { halign: 'right' },
-          5: { halign: 'right', fontStyle: 'bold' },
-          8: { halign: 'right' },
-        } : {
-          0: { cellWidth: 90, font: 'courier', fontSize: 8 },
-          3: { cellWidth: 40, halign: 'right' },
-          6: { cellWidth: 90, halign: 'right', fontStyle: 'bold' },
-          7: { cellWidth: 80 },
+          3: { cellWidth: 45, halign: 'right', fontStyle: 'bold' },
+          4: { cellWidth: 30 },
+          5: { halign: 'right' },
+          6: { halign: 'right', fontStyle: 'bold' },
+          9: { halign: 'right' },
         },
-        didDrawPage: () => {
-          doc.setFillColor(30, 41, 59);
-          doc.rect(0, 0, pageWidth, 70, 'F');
-          doc.setTextColor(255, 255, 255);
-          doc.setFont('helvetica', 'bold');
-          doc.setFontSize(18);
-          doc.text(companyName, margin, 32);
-          doc.setFont('helvetica', 'normal');
-          doc.setFontSize(10);
-          doc.setTextColor(203, 213, 225);
-          doc.text(`Sales History Report  ·  ${dateRangeLabel}${branchName ? `  ·  ${branchName}` : ''}${focusLabel ? `  ·  ${focusLabel}` : ''}`, margin, 50);
-          if (productFocus) {
-            doc.setFont('helvetica', 'bold');
-            doc.setTextColor(255, 255, 255);
-            doc.text(productSummaryLine(), margin, 63);
-            doc.setFont('helvetica', 'normal');
-            doc.setTextColor(203, 213, 225);
-          }
-
-          doc.setFontSize(9);
-          doc.text(`Generated: ${generatedAt.toLocaleDateString()} ${generatedAt.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`, pageWidth - margin, 32, { align: 'right' });
-          doc.text(`${sales.length} sale${sales.length !== 1 ? 's' : ''}`, pageWidth - margin, 46, { align: 'right' });
-
-          const pageCount = doc.getNumberOfPages();
-          const pageHeight = doc.internal.pageSize.getHeight();
-          doc.setDrawColor(225, 228, 232);
-          doc.line(margin, pageHeight - 40, pageWidth - margin, pageHeight - 40);
-          doc.setFont('helvetica', 'normal');
-          doc.setFontSize(8);
-          doc.setTextColor(148, 163, 184);
-          doc.text(`Page ${doc.getCurrentPageInfo().pageNumber} of ${pageCount}`, pageWidth - margin, pageHeight - 24, { align: 'right' });
-          doc.text(`Generated by ${productFullName()}`, margin, pageHeight - 24);
-        },
+        didDrawPage: drawPage,
       });
+
+      // Each product's own total for the period — the kg of each, never one lump.
+      const products: any[] = data?.summary?.products ?? [];
+      if (products.length > 0) {
+        autoTable(doc, {
+          ...tableLook,
+          head: [['Products sold', 'Pieces', 'Weight (kg)', 'Sold for', 'Sales']],
+          body: products.map((p: any) => [p.name, p.pieces ? round3(p.pieces) : '', p.kg ? Number(p.kg).toFixed(3) : '', formatAmount(p.amount), p.sales]),
+          startY: ((doc as any).lastAutoTable?.finalY ?? 90) + 24,
+          columnStyles: { 1: { halign: 'right' }, 2: { halign: 'right', fontStyle: 'bold' }, 3: { halign: 'right' }, 4: { halign: 'right' } },
+          didDrawPage: drawPage,
+        });
+      }
 
       doc.save(`sales-history-${format(generatedAt, 'yyyy-MM-dd')}.pdf`);
       toast.success(`Exported ${sales.length} sale${sales.length !== 1 ? 's' : ''}`);
@@ -616,7 +639,7 @@ export default function SalesPage() {
             )}
           </div>
         )}
-        {summary?.products?.length > 0 && (
+        {summary?.products?.length > 0 && (productFocus ? (
           <div className="px-4 py-3 border-b border-gray-100 bg-white">
             <p className="text-xs font-semibold text-gray-500 uppercase tracking-wide mb-2">Sold in this period · {dateRangeLabel}</p>
             <div className="flex flex-wrap gap-2">
@@ -629,7 +652,7 @@ export default function SalesPage() {
                 >
                   <div className="text-sm font-semibold text-gray-900">{p.name}{p.sku && <span className="text-gray-400 font-normal"> ({p.sku})</span>}</div>
                   <div className="text-sm text-gray-700 mt-0.5">
-                    <span className="text-lg font-bold text-gray-900 tabular-nums">{p.quantity}</span> sold
+                    <span className="text-lg font-bold text-gray-900 tabular-nums">{productQty(p)}</span> sold
                     <span className="mx-1.5 text-gray-300">·</span>{formatAmount(p.amount)}
                     <span className="mx-1.5 text-gray-300">·</span>{p.sales} sale{p.sales === 1 ? '' : 's'}
                   </div>
@@ -640,7 +663,48 @@ export default function SalesPage() {
               ))}
             </div>
           </div>
-        )}
+        ) : (
+          // Every product sold in the period with its own total — "how many kg
+          // of Commercial Blade today" — never the sales' mixed weights added up.
+          <div className="border-b border-gray-100 bg-white">
+            <button type="button" onClick={() => setShowProductsSold((v) => !v)}
+              className="w-full px-4 py-2.5 flex items-center justify-between gap-3 text-left hover:bg-gray-50">
+              <span className="text-xs font-semibold text-gray-500 uppercase tracking-wide">
+                Products sold · {dateRangeLabel}
+                <span className="ml-2 normal-case font-normal text-gray-400">each product's own quantity</span>
+              </span>
+              <span className="text-xs font-medium text-amber-600 whitespace-nowrap">{showProductsSold ? 'Hide' : `Show ${summary.products.length}`}</span>
+            </button>
+            {showProductsSold && (
+              <div className="max-h-72 overflow-y-auto border-t border-gray-100">
+                <table className="w-full text-sm">
+                  <thead className="bg-gray-50 text-xs text-gray-500 uppercase sticky top-0">
+                    <tr>
+                      <th className="px-4 py-2 text-left font-semibold">Product</th>
+                      <th className="px-4 py-2 text-right font-semibold">Quantity</th>
+                      <th className="px-4 py-2 text-right font-semibold">Sold for</th>
+                      <th className="px-4 py-2 text-right font-semibold">Sales</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-gray-100">
+                    {summary.products.map((p: any) => (
+                      <tr key={p.product_id} onClick={() => pickProduct({ id: p.product_id, name: p.name })}
+                        title="Show only this product's sales" className="cursor-pointer hover:bg-amber-50">
+                        <td className="px-4 py-1.5 text-gray-900">{p.name}{p.sku && <span className="text-gray-400"> ({p.sku})</span>}</td>
+                        <td className="px-4 py-1.5 text-right font-semibold text-gray-900 tabular-nums whitespace-nowrap">
+                          {productQty(p)}
+                          {p.refunded_qty > 0 && <span className="block text-xs font-normal text-red-600">{round3(p.refunded_qty)} refunded</span>}
+                        </td>
+                        <td className="px-4 py-1.5 text-right tabular-nums">{formatAmount(p.amount)}</td>
+                        <td className="px-4 py-1.5 text-right text-gray-500 tabular-nums">{p.sales}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+        ))}
 
         {isLoading ? (
           <div className="flex justify-center py-12"><Loader2 size={28} className="animate-spin text-amber-500" /></div>
@@ -650,35 +714,44 @@ export default function SalesPage() {
               <thead className="bg-gray-50">
                 <tr>
                   {(productFocus
-                    ? ['Product', 'Qty', 'Line Total', 'Date', 'Customer', 'Cashier', 'Sale Total', 'Status', '']
-                    : ['Item', 'Qty', 'Date', 'Customer', 'Cashier', 'Total', 'Status', '']).map(h => (
+                    ? ['Product', 'Line Total', 'Date', 'Customer', 'Cashier', 'Sale Total', 'Status', '']
+                    : ['Items', 'Date', 'Customer', 'Cashier', 'Total', 'Status', '']).map(h => (
                     <th key={h} className="px-4 py-3 text-left text-xs font-semibold text-gray-500 uppercase tracking-wider">{h}</th>
                   ))}
                 </tr>
               </thead>
               <tbody className="divide-y divide-gray-100">
                 {sales.length === 0 ? (
-                  <tr><td colSpan={productFocus ? 9 : 8} className="text-center py-12 text-gray-400"><Receipt size={32} className="mx-auto mb-2" /><p>{dateFrom || dateTo ? 'No sales found' : 'No sales since the last Day End'}</p></td></tr>
+                  <tr><td colSpan={productFocus ? 8 : 7} className="text-center py-12 text-gray-400"><Receipt size={32} className="mx-auto mb-2" /><p>{dateFrom || dateTo ? 'No sales found' : 'No sales since the last Day End'}</p></td></tr>
                 ) : sales.map((s: any) => {
                   const items: any[] = shownItems(s);
-                  const firstItemName = items[0]?.product?.name;
                   const itemCount = productFocus ? items.length : (s.items_count || items.length || 0);
-                  const extraCount = itemCount - 1;
+                  // Each product on its own line with its own quantity — a long basket shows its first few.
+                  const listed = items.slice(0, 5);
+                  const extraCount = items.length - listed.length;
                   const otherItems = productFocus ? (s.items_count || (s.items || []).length) - items.length : 0;
                   return (
                   <tr key={s.id} className="hover:bg-gray-50 transition-colors">
                     <td className="px-4 py-3 text-sm text-gray-900">
-                      {firstItemName ? (
-                        <>
-                          {firstItemName}
-                          {extraCount > 0 && <span className="text-gray-400"> +{extraCount} more</span>}
-                        </>
+                      {listed.length > 0 ? (
+                        <div className="space-y-0.5 min-w-[13rem] max-w-sm">
+                          {listed.map((it: any, n: number) => (
+                            <div key={it.id ?? n} className="flex items-baseline justify-between gap-3">
+                              <span className="truncate">{it.product?.name ?? 'Item no longer listed'}</span>
+                              <span className="font-semibold text-gray-700 tabular-nums whitespace-nowrap">{lineQty(it)}</span>
+                            </div>
+                          ))}
+                          {extraCount > 0 && (
+                            <button type="button" onClick={() => setSelectedSale(s)} className="text-xs text-amber-600 hover:underline">
+                              +{extraCount} more
+                            </button>
+                          )}
+                        </div>
                       ) : (
                         <span className="text-gray-400">{itemCount} items</span>
                       )}
                       {otherItems > 0 && <div className="text-xs text-gray-400">+ {otherItems} other item{otherItems === 1 ? '' : 's'} on this sale</div>}
                     </td>
-                    <td className="px-4 py-3 text-sm font-semibold text-gray-700 tabular-nums">{saleQty(s)}</td>
                     {productFocus && <td className="px-4 py-3 text-sm font-semibold text-gray-900 tabular-nums">{formatAmount(lineTotal(s))}</td>}
                     <td className="px-4 py-3 text-sm text-gray-600">{format(new Date(s.created_at), 'dd MMM yyyy HH:mm')}</td>
                     <td className="px-4 py-3 text-sm text-gray-600">{s.customer?.name || 'Walk-in'}</td>
@@ -740,7 +813,7 @@ export default function SalesPage() {
                         <thead className="bg-gray-50"><tr><th className="px-3 py-2 text-left text-xs text-gray-500">Product</th><th className="px-3 py-2 text-right text-xs text-gray-500">Qty</th><th className="px-3 py-2 text-right text-xs text-gray-500">Price</th><th className="px-3 py-2 text-right text-xs text-gray-500">Total</th></tr></thead>
                         <tbody className="divide-y divide-gray-100">
                           {saleDetail.items?.map((item: any) => (
-                            <tr key={item.id}><td className="px-3 py-2">{item.product?.name}</td><td className="px-3 py-2 text-right">{item.quantity}</td><td className="px-3 py-2 text-right">{formatAmount(parseFloat(item.label_price ?? item.unit_price))}</td><td className="px-3 py-2 text-right font-medium">{formatAmount(parseFloat(item.total))}</td></tr>
+                            <tr key={item.id}><td className="px-3 py-2">{item.product?.name}</td><td className="px-3 py-2 text-right whitespace-nowrap">{lineQty(item)}</td><td className="px-3 py-2 text-right">{formatAmount(parseFloat(item.label_price ?? item.unit_price))}</td><td className="px-3 py-2 text-right font-medium">{formatAmount(parseFloat(item.total))}</td></tr>
                           ))}
                         </tbody>
                       </table>

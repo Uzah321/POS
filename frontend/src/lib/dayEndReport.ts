@@ -74,7 +74,8 @@ export interface DayEndReport {
     change: number;
     payments: { method: string; label: string; amount: number }[];
   }[];
-  items?: { name: string; sku: string | null; quantity: number; total: number }[];
+  /** Each product sold: pieces counted and kg weighed apart (pieces/kg from 2026-12-18 servers). */
+  items?: { name: string; sku: string | null; quantity: number; pieces?: number; kg?: number; total: number }[];
   refunds?: { reference: string | null; sale_reference: string | null; time: string | null; refunded_by: string | null; reason: string | null; amount: number; as_points: number; in_cash: number }[];
   expenses?: { reference: string | null; description: string; category: string | null; payment_method: string | null; amount: number }[];
 }
@@ -302,12 +303,12 @@ export function downloadDayEndExcel(opts: {
   // What sold
   const items = r.items ?? [];
   XLSX.utils.book_append_sheet(wb, buildSheet([
-    ['Item', 'SKU', 'Quantity', 'Sold for'],
-    ...items.map((it): Cell[] => [it.name, it.sku ?? '', Number(it.quantity), money(it.total)]),
-    ['Total', '', '', money(items.reduce((s, it) => s + Number(it.total), 0))],
+    ['Item', 'SKU', 'Pieces', 'Weight (kg)', 'Sold for'],
+    ...items.map((it): Cell[] => [it.name, it.sku ?? '', Number(it.pieces ?? it.quantity) || '', Number(it.kg ?? 0) || '', money(it.total)]),
+    ['Total', '', '', '', money(items.reduce((s, it) => s + Number(it.total), 0))],
     [],
-    ['Line totals, before any discount given on a whole sale.'],
-  ], [36, 16, 11, 14]), 'Items sold');
+    ['Line totals, before any discount given on a whole sale. Weighed items are in kg, apart from items counted by the piece.'],
+  ], [36, 16, 10, 12, 14]), 'Items sold');
 
   // Refunds
   const refunds = r.refunds ?? [];

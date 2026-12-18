@@ -8,13 +8,15 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 class SaleItem extends Model
 {
     protected $fillable = [
-        'sale_id', 'product_id', 'product_variant_id', 'scale_id', 'quantity', 'unit_price', 'label_price',
+        'sale_id', 'product_id', 'product_variant_id', 'scale_id', 'quantity', 'sold_by_weight', 'unit_price', 'label_price',
         'cost_price', 'discount_amount', 'tax_amount', 'subtotal', 'total',
         'discount_type', 'discount_value', 'note',
     ];
 
     protected $casts = [
         'quantity' => 'decimal:3',
+        // Weighed: quantity is kilograms, not pieces (see the migration).
+        'sold_by_weight' => 'boolean',
         'unit_price' => 'decimal:6',
         // A rounded scale label's own price per kg, shown in place of unit_price (see the migration).
         'label_price' => 'decimal:6',

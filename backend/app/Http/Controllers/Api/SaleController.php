@@ -99,29 +99,38 @@ class SaleController extends BaseApiController
             $summary['day_end_at'] = $branchId ? EndOfDay::where('branch_id', $branchId)->latest('id')->value('created_at') : null;
         }
 
-        // When the search matched products: how much of each was sold in the
-        // filtered period (quantity, money, number of sales, refunds).
-        if ($productIds) {
+        // How much of each product was sold in the filtered period (quantity,
+        // money, number of sales, refunds) — of the products the search
+        // matched, or of every product sold. Weighed lines are totalled as
+        // kg, apart from pieces: "how many kg of Commercial Blade today"
+        // is answered here, not lost in each sale's lump of mixed weights.
+        $searchedProducts = $productIds || $term !== '';
+        if (! $searchedProducts || $productIds) {
             $saleIds = (clone $counted)->select('sales.id');
-            $rows = SaleItem::whereIn('sale_id', $saleIds)->whereIn('product_id', $productIds)
-                ->selectRaw('product_id, SUM(quantity) AS quantity, SUM(total) AS amount, COUNT(DISTINCT sale_id) AS sales')
+            $rows = SaleItem::whereIn('sale_id', $saleIds)->when($productIds, fn ($q) => $q->whereIn('product_id', $productIds))
+                ->selectRaw('product_id, SUM(quantity) AS quantity, SUM(CASE WHEN sold_by_weight THEN quantity ELSE 0 END) AS kg, SUM(total) AS amount, COUNT(DISTINCT sale_id) AS sales')
                 ->groupBy('product_id')->get()->keyBy('product_id');
             $refunded = DB::table('refund_items as r')->join('sale_items as i', 'i.id', '=', 'r.sale_item_id')
-                ->whereIn('i.sale_id', (clone $counted)->select('sales.id'))->whereIn('i.product_id', $productIds)
+                ->whereIn('i.sale_id', (clone $counted)->select('sales.id'))->when($productIds, fn ($q) => $q->whereIn('i.product_id', $productIds))
                 ->selectRaw('i.product_id, SUM(r.quantity) AS quantity, SUM(r.amount) AS amount')
                 ->groupBy('i.product_id')->get()->keyBy('product_id');
             $names = \App\Models\Product::withoutGlobalScopes()->whereIn('id', $rows->keys())->get(['id', 'name', 'sku'])->keyBy('id');
-            $summary['product_ids'] = array_values($productIds);
+            if ($productIds) {
+                $summary['product_ids'] = array_values($productIds);
+            }
             $summary['products'] = $rows->map(fn ($r) => [
                 'product_id'       => (int) $r->product_id,
                 'name'             => $names[$r->product_id]->name ?? "#{$r->product_id}",
                 'sku'              => $names[$r->product_id]->sku ?? null,
                 'quantity'         => round((float) $r->quantity, 3),
+                // Of the quantity: pieces counted, and kilograms weighed.
+                'pieces'           => round((float) $r->quantity - (float) $r->kg, 3),
+                'kg'               => round((float) $r->kg, 3),
                 'amount'           => round((float) $r->amount, 2),
                 'sales'            => (int) $r->sales,
                 'refunded_qty'     => round((float) ($refunded[$r->product_id]->quantity ?? 0), 3),
                 'refunded_amount'  => round((float) ($refunded[$r->product_id]->amount ?? 0), 2),
-            ])->sortByDesc('quantity')->values();
+            ])->sortByDesc('amount')->values();
         }
 
         // Newest first, then by id: sales rung up in the same second (or synced
@@ -148,6 +157,7 @@ class SaleController extends BaseApiController
             'items.*.quantity'           => 'required|numeric|min:0.001',
             'items.*.unit_price'         => 'required|numeric|min:0.000001', // in USD: R0.10 is $0.0059
             'items.*.label_price'        => 'nullable|numeric|min:0', // a rounded scale label's own price per kg, shown only
+            'items.*.sold_by_weight'     => 'nullable|boolean', // weighed: the quantity is kg, not pieces
             'items.*.discount_type'      => 'nullable|in:fixed,percent',
             'items.*.discount_value'     => 'nullable|numeric|min:0',
             'items.*.note'               => 'nullable|string',
@@ -476,6 +486,7 @@ class SaleController extends BaseApiController
             'items.*.quantity'           => 'required|numeric|min:0.001',
             'items.*.unit_price'         => 'required|numeric|min:0.000001', // in USD: R0.10 is $0.0059
             'items.*.label_price'        => 'nullable|numeric|min:0', // a rounded scale label's own price per kg, shown only
+            'items.*.sold_by_weight'     => 'nullable|boolean', // weighed: the quantity is kg, not pieces
             'items.*.discount_type'      => 'nullable|in:fixed,percent',
             'items.*.discount_value'     => 'nullable|numeric|min:0',
             'items.*.note'               => 'nullable|string',
@@ -897,6 +908,7 @@ class SaleController extends BaseApiController
                 'product_variant_id' => $item['product_variant_id'] ?? null,
                 'scale_id'           => $product?->scale_id,
                 'quantity'           => $item['quantity'],
+                'sold_by_weight'     => self::lineIsWeighed($item, $product),
                 'unit_price'         => $item['unit_price'],
                 'label_price'        => $item['label_price'] ?? null,
                 'cost_price'         => $variantCost > 0 ? $variantCost : (float) ($costPrices[$item['product_id']] ?? 0),
@@ -917,6 +929,22 @@ class SaleController extends BaseApiController
                 $this->deductStock($warehouseId, $item['product_id'], $item['product_variant_id'] ?? null, $item['quantity']);
             }
         }
+    }
+
+    /**
+     * Whether a sale line's quantity is kilograms rather than pieces: the till
+     * says so (a scale label or a weighed product), or the product is ticked
+     * Sold by weight, or it's a scale label's line, or the quantity is one no
+     * piece count could be. Tills that don't send the flag (older apps,
+     * sales queued offline before it existed) are judged by the rest.
+     */
+    private static function lineIsWeighed(array $item, ?\App\Models\Product $product): bool
+    {
+        $qty = (float) $item['quantity'];
+        return ! empty($item['sold_by_weight'])
+            || (bool) $product?->sold_by_weight
+            || ($item['label_price'] ?? null) !== null
+            || abs($qty - round($qty)) > 0.0000001;
     }
 
     private function deductStock(int $warehouseId, int $productId, ?int $variantId, float $qty): void

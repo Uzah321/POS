@@ -759,6 +759,7 @@ export default function POSPage() {
         quantity: i.quantity,
         unit_price: i.price,
         label_price: i.label_price ?? null,
+        sold_by_weight: !!i.sold_by_weight,
         discount_type: i.discount > 0 ? 'fixed' : null,
         discount_value: i.discount > 0 ? lineDiscount(i) : 0,
       }));
@@ -818,6 +819,7 @@ export default function POSPage() {
             quantity: i.quantity,
             unit_price: i.price,
             label_price: i.label_price ?? null,
+            sold_by_weight: !!i.sold_by_weight,
             discount_type: i.discount > 0 ? 'fixed' : null,
             discount_value: i.discount > 0 ? lineDiscount(i) : 0,
           })),
@@ -1129,6 +1131,7 @@ export default function POSPage() {
         quantity: i.quantity,
         unit_price: i.price,
         label_price: i.label_price ?? null,
+        sold_by_weight: !!i.sold_by_weight,
         discount_type: i.discount > 0 ? 'fixed' : null,
         discount_value: i.discount > 0 ? lineDiscount(i) : 0,
       })),

@@ -38,6 +38,7 @@ import SelectTillModal from '../components/SelectTillModal';
 import { Loader2, Trash2, RefreshCw, Keyboard, TableProperties, LayoutGrid, Ban, X, PlayCircle, Search, Scale as ScaleIcon, Banknote, CreditCard, Smartphone, ShoppingBag, ShoppingCart as CartIcon, Star, Barcode, ArrowLeftRight } from 'lucide-react';
 import toast from 'react-hot-toast';
 import BrandLogo from '../components/BrandLogo';
+import { countLines } from '../lib/weighed';
 
 const PAY_METHODS = [
   { value: 'cash',         label: 'CASH',   key: 'F1', icon: Banknote,    activeClass: 'bg-emerald-600 border-emerald-600 text-white shadow-md shadow-emerald-200' },
@@ -585,6 +586,7 @@ export default function CashierPage() {
       quantity:           i.quantity,
       unit_price:         i.price,
       label_price:        i.label_price ?? null,
+      sold_by_weight:     !!i.sold_by_weight,
       discount_type:      null,
       discount_value:     0,
     })),
@@ -718,7 +720,8 @@ export default function CashierPage() {
 
   const fmtTime = (d: Date) => formatShopTime(d);
   const fmtDate = (d: Date) => formatShopDate(d);
-  const itemCount = cart.items.reduce((s, i) => s + i.quantity, 0);
+  // Pieces, and each weighed pack as one — its kilograms shown apart, never added to the count.
+  const { items: itemCount, kg: cartKg } = countLines(cart.items);
 
   const confirmQtyEdit = () => {
     if (!editingQtyItem) return;
@@ -962,7 +965,7 @@ export default function CashierPage() {
               <div className="flex items-center gap-2.5">
                 <CartIcon size={17} className="text-gray-700 flex-shrink-0" />
                 <span className="font-bold text-gray-900">Current order</span>
-                <span className="text-xs font-semibold text-gray-500 bg-gray-100 rounded-full px-2 py-0.5">{itemCount} item{itemCount !== 1 ? 's' : ''}</span>
+                <span className="text-xs font-semibold text-gray-500 bg-gray-100 rounded-full px-2 py-0.5">{itemCount} item{itemCount !== 1 ? 's' : ''}{cartKg > 0 ? ` · ${cartKg.toFixed(3)} kg` : ''}</span>
               </div>
               <div className="flex items-center gap-2">
                 <button

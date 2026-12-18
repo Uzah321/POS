@@ -147,6 +147,8 @@ class DayEndReport
             'total_salaries'     => $costs['salaries'],
             'total_rent_paid'    => $costs['rent'],
             'total_deductions'   => $costs['total'],
+            // What sold, product by product: pieces counted and kilograms weighed kept apart.
+            'items'              => $this->itemsSold($counted),
             'cogs'               => $cogs,
             'gross_profit'       => $grossProfit,
             'net_profit'         => $grossProfit - $vat['total'] - $costs['total'],
@@ -194,6 +196,32 @@ class DayEndReport
         ];
     }
 
+    /**
+     * Each product sold (a variant on its own line): how many pieces, how
+     * many kg weighed, and what it sold for. A butchery reads "how many kg of
+     * Commercial Blade went today" here — never a sale's mixed weights.
+     */
+    private function itemsSold($counted)
+    {
+        return DB::table('sale_items')
+            ->leftJoin('products', 'products.id', '=', 'sale_items.product_id')
+            ->leftJoin('product_variants', 'product_variants.id', '=', 'sale_items.product_variant_id')
+            ->whereIn('sale_items.sale_id', (clone $counted)->select('sales.id'))
+            ->groupBy('sale_items.product_id', 'sale_items.product_variant_id', 'products.name', 'products.sku', 'product_variants.name')
+            ->selectRaw('products.name as name, products.sku as sku, product_variants.name as variant, SUM(sale_items.quantity) as quantity, '
+                . 'SUM(CASE WHEN sale_items.sold_by_weight THEN sale_items.quantity ELSE 0 END) as kg, SUM(sale_items.total) as total')
+            ->orderByDesc('total')
+            ->get()
+            ->map(fn ($r) => [
+                'name'     => trim(($r->name ?? 'Item no longer listed') . ($r->variant ? " — {$r->variant}" : '')),
+                'sku'      => $r->sku,
+                'quantity' => (float) $r->quantity,
+                'pieces'   => round((float) $r->quantity - (float) $r->kg, 3),
+                'kg'       => round((float) $r->kg, 3),
+                'total'    => (float) $r->total,
+            ])->values();
+    }
+
     /** The lines behind the totals: every sale, what sold, every refund and expense. */
     private function details($sales, $counted, $refundRows, array $refunds, ?int $branchId, string $date): array
     {
@@ -213,20 +241,6 @@ class DayEndReport
                 'change'       => (float) $s->change_due,
                 'payments'     => $s->payments->map(fn ($p) => ['method' => $p->method, 'label' => $label($p->method), 'amount' => (float) $p->amount])->values(),
             ])->values(),
-            'items' => DB::table('sale_items')
-                ->leftJoin('products', 'products.id', '=', 'sale_items.product_id')
-                ->leftJoin('product_variants', 'product_variants.id', '=', 'sale_items.product_variant_id')
-                ->whereIn('sale_items.sale_id', (clone $counted)->select('sales.id'))
-                ->groupBy('sale_items.product_id', 'sale_items.product_variant_id', 'products.name', 'products.sku', 'product_variants.name')
-                ->selectRaw('products.name as name, products.sku as sku, product_variants.name as variant, SUM(sale_items.quantity) as quantity, SUM(sale_items.total) as total')
-                ->orderByDesc('total')
-                ->get()
-                ->map(fn ($r) => [
-                    'name'     => trim(($r->name ?? 'Item no longer listed') . ($r->variant ? " — {$r->variant}" : '')),
-                    'sku'      => $r->sku,
-                    'quantity' => (float) $r->quantity,
-                    'total'    => (float) $r->total,
-                ])->values(),
             'refunds' => $refundRows->map(fn ($r) => [
                 'reference'      => $r->reference,
                 'sale_reference' => $r->sale_reference,

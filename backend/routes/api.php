@@ -454,6 +454,7 @@ Route::middleware(['auth:sanctum', 'license'])->group(function () {
         Route::post('/stock-transfers/{stockTransfer}/dispatch', [StockTransferController::class, 'dispatch']);
         Route::post('/stock-transfers/{stockTransfer}/receive', [StockTransferController::class, 'receive']);
         Route::post('/stock-transfers/{stockTransfer}/cancel', [StockTransferController::class, 'cancel']);
+        Route::get('/stock-transfers/available', [StockTransferController::class, 'available']);
         Route::apiResource('stock-transfers', StockTransferController::class)->only(['index','store','show']);
     });
 

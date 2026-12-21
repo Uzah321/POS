@@ -5,7 +5,22 @@ import { Plus, X, ArrowRightLeft, Loader2 } from 'lucide-react';
 import Pagination from '../components/ui/Pagination';
 import toast from 'react-hot-toast';
 import { offlineMutate } from '../lib/offlineMutation';
-import { fetchAllProducts } from '../lib/productSearch';
+
+/** A line of the From branch's stock (GET /stock-transfers/available). */
+interface Available {
+  product_id: number;
+  product_variant_id: number | null;
+  name: string;
+  unit: string | null;
+  quantity: number;
+}
+const keyOf = (a: Available) => `${a.product_id}:${a.product_variant_id ?? ''}`;
+const qtyText = (a: Available) => `${Number(a.quantity.toFixed(3))}${a.unit ? ` ${a.unit}` : ''}`;
+/** The server's own words for why it refused, e.g. "Only 3 of Beef at Kitchen, not 4." */
+const serverMessage = (err: unknown, fallback: string) => {
+  const response = (err as { response?: { data?: { message?: string } } } | null)?.response;
+  return response?.data?.message || (response ? fallback : `${fallback}: no connection to the server`);
+};
 
 const STATUS_COLORS: Record<string, string> = {
   pending: 'bg-amber-100 text-amber-700',
@@ -20,7 +35,8 @@ export default function StockTransferPage() {
   const [page, setPage] = useState(1);
   const [showNew, setShowNew] = useState(false);
   const [selected, setSelected] = useState<any>(null);
-  const [form, setForm] = useState({ from_branch_id: '', to_branch_id: '', notes: '', items: [{ product_id: '', quantity: '1' }] });
+  // An item's key is "product:variant", as the From branch's stock lists it.
+  const [form, setForm] = useState({ from_branch_id: '', to_branch_id: '', notes: '', items: [{ key: '', quantity: '1' }] });
 
   const { data, isLoading } = useQuery({
     queryKey: ['stock-transfers', filterStatus, page],
@@ -38,10 +54,11 @@ export default function StockTransferPage() {
     queryFn: () => api.get('/branches').then(r => r.data?.data?.data ?? r.data?.data ?? []),
   });
 
-  const { data: products } = useQuery({
-    queryKey: ['products-list'],
-    // Every product, not just the first 200, so any of them can be transferred.
-    queryFn: () => fetchAllProducts(),
+  // What the From branch has on its shelf: only that can be sent, and only that much.
+  const { data: available, isFetching: loadingAvailable, isError: availableFailed } = useQuery({
+    queryKey: ['stock-transfer-available', form.from_branch_id],
+    queryFn: () => api.get('/stock-transfers/available', { params: { from_branch_id: form.from_branch_id } }).then(r => (r.data?.data ?? []) as Available[]),
+    enabled: !!form.from_branch_id,
   });
 
   const createMutation = useMutation({
@@ -50,7 +67,9 @@ export default function StockTransferPage() {
       if (result.offline) toast.success('Transfer saved offline — will sync when server is back');
       else { toast.success('Transfer created!'); qc.invalidateQueries({ queryKey: ['stock-transfers'] }); }
       setShowNew(false);
+      setForm({ from_branch_id: '', to_branch_id: '', notes: '', items: [{ key: '', quantity: '1' }] });
     },
+    onError: (err) => toast.error(serverMessage(err, 'Could not create the transfer')),
   });
 
   const actionMutation = useMutation({
@@ -68,19 +87,34 @@ export default function StockTransferPage() {
         qc.invalidateQueries({ queryKey: ['inventory-out-count'] });
         qc.invalidateQueries({ queryKey: ['pos-products'] });
         qc.invalidateQueries({ queryKey: ['products'] });
+        qc.invalidateQueries({ queryKey: ['stock-transfer-available'] });
       }
     },
+    onError: (err, vars) => toast.error(serverMessage(err, `Could not ${vars.action} the transfer`)),
   });
 
   const transfers: any[] = data?.data ?? (Array.isArray(data) ? data : []);
   const meta = data?.meta ?? (data?.last_page ? { current_page: data.current_page, last_page: data.last_page, from: data.from, to: data.to, total: data.total } : null);
   const branchList: any[] = branches ?? [];
-  const productList: any[] = products ?? [];
+  const stockList: Available[] = available ?? [];
+  const byKey = new Map(stockList.map(a => [keyOf(a), a]));
+  const fromName = branchList.find((b: { id: number }) => String(b.id) === form.from_branch_id)?.name ?? 'this branch';
 
   const handleCreate = () => {
-    const items = form.items.filter(i => i.product_id && parseFloat(i.quantity) > 0);
-    if (!items.length || !form.from_branch_id || !form.to_branch_id) { toast.error('Fill all required fields'); return; }
-    createMutation.mutate({ from_branch_id: parseInt(form.from_branch_id), to_branch_id: parseInt(form.to_branch_id), notes: form.notes || null, items: items.map(i => ({ product_id: parseInt(i.product_id), quantity: parseFloat(i.quantity) })) });
+    const items = form.items.filter(i => byKey.has(i.key) && parseFloat(i.quantity) > 0);
+    if (!form.from_branch_id || !form.to_branch_id) { toast.error('Choose the branch it comes from and the branch it goes to'); return; }
+    if (!items.length) { toast.error('Add at least one item and its quantity'); return; }
+    // Two lines of one item count together, as the server counts them.
+    const totals = new Map<string, number>();
+    for (const i of items) totals.set(i.key, (totals.get(i.key) ?? 0) + parseFloat(i.quantity));
+    for (const [key, qty] of totals) {
+      const a = byKey.get(key)!;
+      if (qty > a.quantity + 0.0005) { toast.error(`Only ${qtyText(a)} of ${a.name} at ${fromName}`); return; }
+    }
+    createMutation.mutate({
+      from_branch_id: parseInt(form.from_branch_id), to_branch_id: parseInt(form.to_branch_id), notes: form.notes || null,
+      items: items.map(i => { const a = byKey.get(i.key)!; return { product_id: a.product_id, product_variant_id: a.product_variant_id, quantity: parseFloat(i.quantity) }; }),
+    });
   };
 
   return (
@@ -149,7 +183,7 @@ export default function StockTransferPage() {
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="text-xs font-semibold text-gray-500 uppercase">From Branch</label>
-                  <select value={form.from_branch_id} onChange={e => setForm({...form, from_branch_id: e.target.value})} className="w-full mt-1 border border-gray-200 rounded-md px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500">
+                  <select value={form.from_branch_id} onChange={e => setForm({ ...form, from_branch_id: e.target.value, to_branch_id: form.to_branch_id === e.target.value ? '' : form.to_branch_id, items: [{ key: '', quantity: '1' }] })}className="w-full mt-1 border border-gray-200 rounded-md px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500">
                     <option value="">Select...</option>
                     {branchList.map((b: any) => <option key={b.id} value={b.id}>{b.name}</option>)}
                   </select>
@@ -164,17 +198,32 @@ export default function StockTransferPage() {
               </div>
               <div>
                 <label className="text-xs font-semibold text-gray-500 uppercase">Items</label>
-                {form.items.map((item, idx) => (
-                  <div key={idx} className="flex gap-2 mt-1">
-                    <select value={item.product_id} onChange={e => setForm(f => ({...f, items: f.items.map((it,i) => i===idx ? {...it, product_id: e.target.value} : it)}))} className="flex-1 border border-gray-200 rounded-md px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500">
-                      <option value="">Select product...</option>
-                      {productList.map((p: any) => <option key={p.id} value={p.id}>{p.name}</option>)}
-                    </select>
-                    <input type="number" min="0" step="any" inputMode="decimal" value={item.quantity} onChange={e => setForm(f => ({...f, items: f.items.map((it,i) => i===idx ? {...it, quantity: e.target.value} : it)}))} className="w-20 border border-gray-200 rounded-md px-2 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500" placeholder="Qty" />
-                    {form.items.length > 1 && <button onClick={() => setForm(f => ({...f, items: f.items.filter((_,i) => i!==idx)}))} className="text-red-400"><X size={14} /></button>}
-                  </div>
-                ))}
-                <button onClick={() => setForm(f => ({...f, items: [...f.items, {product_id:'',quantity:'1'}]}))} className="mt-2 text-xs text-blue-600 hover:underline flex items-center gap-1"><Plus size={12} />Add item</button>
+                {!form.from_branch_id ? (
+                  <p className="mt-1 text-sm text-gray-500">Choose the branch it comes from to see what it has in stock.</p>
+                ) : loadingAvailable && !available ? (
+                  <p className="mt-1 text-sm text-gray-500 flex items-center gap-2"><Loader2 size={14} className="animate-spin" />Loading {fromName}’s stock…</p>
+                ) : availableFailed ? (
+                  <p className="mt-1 text-sm text-red-600">Couldn’t load {fromName}’s stock. Check the connection and choose the branch again.</p>
+                ) : !stockList.length ? (
+                  <p className="mt-1 text-sm text-amber-700">{fromName} has nothing in stock to send. Add stock there first.</p>
+                ) : (
+                  <>
+                    {form.items.map((item, idx) => {
+                      const chosen = byKey.get(item.key);
+                      return (
+                        <div key={idx} className="flex gap-2 mt-1 items-center">
+                          <select value={item.key} aria-label={`Item ${idx + 1}`} onChange={e => setForm(f => ({...f, items: f.items.map((it,i) => i===idx ? {...it, key: e.target.value} : it)}))} className="flex-1 min-w-0 border border-gray-200 rounded-md px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500">
+                            <option value="">Select product...</option>
+                            {stockList.map(a => <option key={keyOf(a)} value={keyOf(a)}>{a.name} ({qtyText(a)} in stock)</option>)}
+                          </select>
+                          <input type="number" min="0" step="any" inputMode="decimal" max={chosen?.quantity} value={item.quantity} aria-label={`Quantity of item ${idx + 1}`} onChange={e => setForm(f => ({...f, items: f.items.map((it,i) => i===idx ? {...it, quantity: e.target.value} : it)}))} className="w-20 border border-gray-200 rounded-md px-2 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500" placeholder="Qty" />
+                          {form.items.length > 1 && <button aria-label={`Remove item ${idx + 1}`} onClick={() => setForm(f => ({...f, items: f.items.filter((_,i) => i!==idx)}))} className="text-red-400"><X size={14} /></button>}
+                        </div>
+                      );
+                    })}
+                    <button onClick={() => setForm(f => ({...f, items: [...f.items, { key: '', quantity: '1' }]}))} className="mt-2 text-xs text-blue-600 hover:underline flex items-center gap-1"><Plus size={12} />Add item</button>
+                  </>
+                )}
               </div>
               <div>
                 <label className="text-xs font-semibold text-gray-500 uppercase">Notes</label>

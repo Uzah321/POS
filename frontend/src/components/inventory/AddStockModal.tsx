@@ -4,6 +4,7 @@ import { FileSpreadsheet, Loader2, PackagePlus, Plus, Search, Trash2, X } from '
 import toast from 'react-hot-toast';
 import { inventoryApi, productsApi } from '../../api';
 import { offlineMutate } from '../../lib/offlineMutation';
+import { costInCurrency, useCurrencyStore } from '../../stores/currencyStore';
 import { hasPart } from '../../lib/edition';
 import DeliveryChoice from './DeliveryChoice';
 import DeliveryDetails from './DeliveryDetails';
@@ -12,6 +13,7 @@ import { deliveryPayload, NO_DELIVERY } from '../../lib/delivery';
 interface Line {
   product: { id: number; name: string; sku?: string | null; category?: { name?: string } | null; unit?: { abbreviation?: string; name?: string } | null };
   qty: string;
+  /** In the currency being worked in; saved in USD. */
   cost: string;
 }
 
@@ -27,6 +29,8 @@ export default function AddStockModal({ warehouseId, onClose, onImport }: {
   onImport: () => void;
 }) {
   const qc = useQueryClient();
+  const { activeCurrency, toUsd } = useCurrencyStore();
+  const costLabel = `Cost price (${activeCurrency?.symbol ?? '$'})`;
   const [lines, setLines] = useState<Line[]>([]);
   const [search, setSearch] = useState('');
   const [reason, setReason] = useState('');
@@ -51,7 +55,7 @@ export default function AddStockModal({ warehouseId, onClose, onImport }: {
       setTimeout(() => qtyRefs.current[p.id]?.focus(), 30);
       return;
     }
-    setLines((ls) => [...ls, { product: p, qty: '', cost: p.cost_price != null && Number(p.cost_price) > 0 ? String(p.cost_price) : '' }]);
+    setLines((ls) => [...ls, { product: p, qty: '', cost: p.cost_price != null && Number(p.cost_price) > 0 ? String(costInCurrency(p.cost_price, activeCurrency?.exchange_rate || 1)) : '' }]);
     // Straight to its quantity; Enter there goes back to the search for the next one.
     setTimeout(() => qtyRefs.current[p.id]?.focus(), 30);
   };
@@ -89,7 +93,7 @@ export default function AddStockModal({ warehouseId, onClose, onImport }: {
       ...(delivery !== null ? { delivery } : {}),
       ...(delivery ? deliveryPayload(from) : {}),
       reason: reason.trim() || (delivery === null ? 'Manual stock addition' : delivery ? 'Delivery' : 'Stock correction'),
-      items: lines.map((l) => ({ product_id: l.product.id, quantity: parseFloat(l.qty), ...(l.cost !== '' ? { cost_price: parseFloat(l.cost) } : {}) })),
+      items: lines.map((l) => ({ product_id: l.product.id, quantity: parseFloat(l.qty), ...(l.cost !== '' ? { cost_price: toUsd(parseFloat(l.cost)) } : {}) })),
     });
   };
 
@@ -146,7 +150,7 @@ export default function AddStockModal({ warehouseId, onClose, onImport }: {
             {lines.length > 0 && (
               <div className="border border-gray-200 rounded-md divide-y divide-gray-100">
                 <div className="hidden sm:grid grid-cols-[1fr_8rem_8rem_2rem] gap-2 px-3 py-2 bg-gray-50 text-[11px] font-semibold text-gray-500 uppercase tracking-wide">
-                  <span>Product</span><span>Quantity *</span><span>Cost price</span><span />
+                  <span>Product</span><span>Quantity *</span><span>{costLabel}</span><span />
                 </div>
                 {lines.map((l) => (
                   <div key={l.product.id} className="grid grid-cols-2 sm:grid-cols-[1fr_8rem_8rem_2rem] gap-2 px-3 py-2.5 items-center">
@@ -172,7 +176,7 @@ export default function AddStockModal({ warehouseId, onClose, onImport }: {
                       </span>
                     </label>
                     <label className="block">
-                      <span className="sm:hidden block text-[11px] text-gray-500 mb-0.5">Cost price</span>
+                      <span className="sm:hidden block text-[11px] text-gray-500 mb-0.5">{costLabel}</span>
                       <input type="number" min="0" step="any" inputMode="decimal" value={l.cost} onChange={(e) => update(l.product.id, 'cost', e.target.value)}
                         placeholder="0.00" aria-label={`Cost price of ${l.product.name}`} className={inputCls} />
                     </label>

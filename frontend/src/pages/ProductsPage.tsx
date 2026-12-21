@@ -5,7 +5,7 @@ import { productsApi, categoriesApi, brandsApi, unitsApi, inventoryApi, branches
 import type { ScaleDevice } from '../lib/hardware/scale';
 import { useKitchenStations } from '../hooks/useKitchenStations';
 import { db, type LocalProduct } from '../lib/db';
-import { useCurrencyStore } from '../stores/currencyStore';
+import { costInCurrency, useCurrencyStore } from '../stores/currencyStore';
 import { Plus, Search, Edit, Package, X, Loader2, AlertTriangle, Tag, FileSpreadsheet, WifiOff, Trash2, Layers, BookOpen, Ruler, Image as ImageIcon, ChefHat, PackagePlus, PackageMinus, PackageOpen, History, WandSparkles } from 'lucide-react';
 import Pagination from '../components/ui/Pagination';
 import RowActionsMenu from '../components/ui/RowActionsMenu';
@@ -777,7 +777,7 @@ function ProductStockAdjustModal({ product, mode, onClose }: { product: any; mod
   const rate = activeCurrency?.exchange_rate || 1;
   const [warehouseId, setWarehouseId] = useState('');
   const [quantity, setQuantity] = useState('');
-  const [cost, setCost] = useState(product.cost_price ? String(parseFloat(product.cost_price) * rate) : '');
+  const [cost, setCost] = useState(product.cost_price ? String(costInCurrency(product.cost_price, rate)) : '');
   const [reason, setReason] = useState('');
   const [customReason, setCustomReason] = useState('');
   // Delivery or correction: which column of the Stock Movement report it goes in (Core's).

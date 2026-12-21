@@ -10,7 +10,7 @@ import { zodResolver } from '@hookform/resolvers/zod';
 import toast from 'react-hot-toast';
 import { offlineMutate } from '../lib/offlineMutation';
 import { format } from 'date-fns';
-import { useCurrencyStore } from '../stores/currencyStore';
+import { costInCurrency, useCurrencyStore } from '../stores/currencyStore';
 import { useAuthStore } from '../stores/authStore';
 import { db } from '../lib/db';
 import { productsNamedByPlu } from '../lib/barcode/embeddedBarcode';
@@ -42,16 +42,6 @@ const poSchema = z.object({
   expected_date: z.string().optional(),
   notes: z.string().optional(),
 });
-
-/**
- * A stored (USD) cost in the currency being typed in, for a cost box: at R17 to
- * the dollar, $0.588235 comes back as 10, not 9.999995. Amounts on these forms
- * are typed in the user's currency and turned back into USD (toUsd) on save.
- */
-function inCurrency(usd: unknown, rate: number): number {
-  const n = Number(usd);
-  return isFinite(n) ? Math.round(n * rate * 10000) / 10000 : 0;
-}
 
 /** Pulls a human-readable message out of a Laravel validation (422) error, or falls back to the generic message. */
 function extractErrorMessage(err: any): string {
@@ -225,7 +215,7 @@ function POModal({ onClose }: { onClose: () => void }) {
   const updateItem = (i: number, field: string, val: any) => setItems(items.map((it, idx) => idx === i ? { ...it, [field]: val } : it));
   const selectProduct = (i: number, productId: string) => {
     const p = products?.find((pr: any) => String(pr.id) === productId);
-    setItems(items.map((it, idx) => idx === i ? { ...it, product_id: productId, unit_cost: p?.cost_price ? inCurrency(p.cost_price, rate) : it.unit_cost } : it));
+    setItems(items.map((it, idx) => idx === i ? { ...it, product_id: productId, unit_cost: p?.cost_price ? costInCurrency(p.cost_price, rate) : it.unit_cost } : it));
   };
   // In the user's currency, like the costs it's made of; formatAmount takes USD.
   const total = items.reduce((s, i) => s + i.quantity * i.unit_cost, 0);
@@ -444,7 +434,7 @@ function GoodsReceiptModal({ po, onClose }: { po: any; onClose: () => void }) {
         already_received: Number(it.received_quantity ?? 0),
         quantity: outstanding,
         // In the user's currency, as typed; back to USD on save.
-        unit_cost: inCurrency(it.unit_cost, rate),
+        unit_cost: costInCurrency(it.unit_cost, rate),
         is_bulk: false,
         batch_number: '',
         expiry_date: '',

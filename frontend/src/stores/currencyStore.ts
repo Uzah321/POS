@@ -14,6 +14,17 @@ export interface Currency {
 /** The currency every amount is stored in; each rate is units of a currency per 1 of this. */
 export const BASE_CURRENCY = 'USD';
 
+/**
+ * A stored (USD) cost in the currency being typed in, for a cost box: at R17 to
+ * the dollar, $0.588235 comes back as 10, not 9.999995. What's typed there is
+ * turned back into USD (toUsd) on save.
+ */
+export function costInCurrency(usd: unknown, rate: number): number {
+  const n = Number(usd);
+  if (!isFinite(n)) return 0;
+  return rate === 1 ? n : Math.round(n * rate * 10000) / 10000;
+}
+
 interface CurrencyState {
   currencies: Currency[];
   activeCurrency: Currency | null;
@@ -101,7 +112,10 @@ export const useCurrencyStore = create<CurrencyState>()(
         const numeric = typeof usdAmount === 'string' ? parseFloat(usdAmount) : usdAmount;
         const converted = (typeof numeric === 'number' && isFinite(numeric) ? numeric : 0) * cur.exchange_rate;
         const sign = converted < 0 ? '-' : '';
-        return `${sign}${cur.symbol}${Math.abs(converted).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 6 })}`;
+        // Kept in USD to 6 places, a cost is only that exact: at R17 to the
+        // dollar, 4 places are true and the rest would make R20 read R20.000007.
+        const decimals = cur.exchange_rate > 1 ? Math.max(2, 6 - Math.ceil(Math.log10(cur.exchange_rate))) : 6;
+        return `${sign}${cur.symbol}${Math.abs(converted).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: decimals })}`;
       },
 
       toUsd: (amount: number) => {

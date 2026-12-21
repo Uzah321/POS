@@ -1,4 +1,6 @@
+import { useState } from 'react';
 import { reportsApi } from '../../api';
+import { useSuppliers } from '../../lib/delivery';
 import MovementReport, { type MovementColumn, type MovementData } from './MovementReport';
 
 // See the backend's App\Support\StockMovements for where each column comes from.
@@ -40,6 +42,54 @@ export default function StockMovementReport({ branchId, categoryId }: { branchId
   );
 }
 
+/** Stock Movement by Supplier: of only the items one supplier supplies, products and ingredients. */
+export function SupplierMovementReport({ branchId }: { branchId: string }) {
+  const [chosen, setChosen] = useState('');
+  const { data: suppliers = [], isPending, isError } = useSuppliers(branchId);
+  const supplier = suppliers.find((s) => String(s.id) === chosen);
+
+  return (
+    <MovementReport
+      title="Stock Movement by Supplier"
+      file="stock-movement-by-supplier"
+      branchId={branchId}
+      about={supplier?.name}
+      params={supplier ? { supplier_id: supplier.id } : undefined}
+      waiting={supplier ? undefined
+        : isError ? 'Couldn’t load the suppliers. Check the connection and open this report again.'
+          : isPending ? 'Loading…'
+            : suppliers.length ? 'Choose a supplier to see their items' : 'No suppliers yet. Add them under Suppliers.'}
+      filter={(
+        <select value={supplier ? chosen : ''} onChange={(e) => setChosen(e.target.value)} aria-label="Supplier"
+          className="border border-gray-200 rounded-lg px-3 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-amber-500 max-w-[16rem]">
+          <option value="">Choose a supplier…</option>
+          {suppliers.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
+        </select>
+      )}
+      load={reportsApi.supplierMovement}
+      columns={(data) => columns(data).flatMap((c) => (c.key === 'grv' && data?.has_other_suppliers ? [c, { key: 'supplier_grv', label: 'Of it, theirs' }] : [c]))}
+      help={(data) => (
+        <>
+          The items on this supplier’s purchase orders or added as a delivery from them, with all of each item’s movement.
+          {data?.has_other_suppliers ? ' “Of it, theirs” is how much of the GRV Qty came from this supplier; the rest came from another, or from a delivery with no supplier recorded.' : ''}
+          {' '}Adjusted includes wastage; Issued includes what production used. Closing = Opening − Sales + GRV + Transfers + Adjusted − Issued{data?.has_produced ? ' + Produced' : ''}.
+        </>
+      )}
+      note={(data) => (data.estimated_before ? <EstimatedNote before={String(data.estimated_before)} /> : null)}
+      empty="No items of theirs in stock and none moved in this period. An item is theirs once it’s on a purchase order to them, or added as a delivery from them."
+    />
+  );
+}
+
+/** Kitchen Ingredients' (and a supplier's ingredients') sales from before they were recorded. */
+function EstimatedNote({ before }: { before: string }) {
+  return (
+    <p className="text-xs text-amber-700 bg-amber-50 border border-amber-100 rounded-md px-3 py-2">
+      What sales used of ingredients has only been recorded since {before.split('-').reverse().join('/')}. Before then it is worked out from the recipes as they are now.
+    </p>
+  );
+}
+
 /** Cleaning Materials: the products marked Not for sale, which the shop uses itself. */
 export function CleaningMaterialsReport({ branchId, categoryId }: { branchId: string; categoryId: string }) {
   return (
@@ -78,11 +128,7 @@ export function KitchenIngredientsReport({ branchId }: { branchId: string }) {
         CLOSING,
       ]}
       help={(data) => `Received: stock added as a delivery. Used in sales: what the recipes of Made on Order items sold took, less voids and refunds. Used in production: what production runs took. Adjusted: corrections, stocktakes and opening stock. Closing = Opening + Received − Used − Wastage${data?.has_issued ? ' − Issued' : ''} + Adjusted.`}
-      note={(data) => (data.estimated_before ? (
-        <p className="text-xs text-amber-700 bg-amber-50 border border-amber-100 rounded-md px-3 py-2">
-          What sales used has only been recorded since {String(data.estimated_before).split('-').reverse().join('/')}. Before then it is worked out from the recipes as they are now.
-        </p>
-      ) : null)}
+      note={(data) => (data.estimated_before ? <EstimatedNote before={String(data.estimated_before)} /> : null)}
       empty="No ingredients in stock and none used in this period"
       issued="ingredients"
     />

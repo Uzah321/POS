@@ -6,6 +6,8 @@ import { inventoryApi, productsApi } from '../../api';
 import { offlineMutate } from '../../lib/offlineMutation';
 import { hasPart } from '../../lib/edition';
 import DeliveryChoice from './DeliveryChoice';
+import DeliveryDetails from './DeliveryDetails';
+import { deliveryPayload, NO_DELIVERY } from '../../lib/delivery';
 
 interface Line {
   product: { id: number; name: string; sku?: string | null; category?: { name?: string } | null; unit?: { abbreviation?: string; name?: string } | null };
@@ -31,6 +33,7 @@ export default function AddStockModal({ warehouseId, onClose, onImport }: {
   // Delivery or correction: which column of the Stock Movement report it goes in (Core's).
   const asksDelivery = hasPart('advanced_reports');
   const [delivery, setDelivery] = useState<boolean | null>(null);
+  const [from, setFrom] = useState(NO_DELIVERY);
   const searchRef = useRef<HTMLInputElement>(null);
   const qtyRefs = useRef<Record<number, HTMLInputElement | null>>({});
 
@@ -84,6 +87,7 @@ export default function AddStockModal({ warehouseId, onClose, onImport }: {
       warehouse_id: warehouseId,
       type: 'in',
       ...(delivery !== null ? { delivery } : {}),
+      ...(delivery ? deliveryPayload(from) : {}),
       reason: reason.trim() || (delivery === null ? 'Manual stock addition' : delivery ? 'Delivery' : 'Stock correction'),
       items: lines.map((l) => ({ product_id: l.product.id, quantity: parseFloat(l.qty), ...(l.cost !== '' ? { cost_price: parseFloat(l.cost) } : {}) })),
     });
@@ -182,10 +186,11 @@ export default function AddStockModal({ warehouseId, onClose, onImport }: {
             )}
 
             {asksDelivery && <DeliveryChoice value={delivery} onChange={setDelivery} />}
+            {delivery && <DeliveryDetails value={from} onChange={setFrom} />}
 
             <div>
               <label className="block text-sm font-semibold text-gray-700 mb-1.5">Reason (optional)</label>
-              <input type="text" value={reason} onChange={(e) => setReason(e.target.value)} placeholder="e.g. Invoice 1042, Opening stock..." className={inputCls} />
+              <input type="text" value={reason} onChange={(e) => setReason(e.target.value)} placeholder="e.g. Opening stock, Found in the back..." className={inputCls} />
             </div>
 
             <button type="button" onClick={onImport} className="text-xs font-semibold text-blue-600 hover:underline inline-flex items-center gap-1">

@@ -238,6 +238,9 @@ class IngredientController extends BaseApiController
             // A delivery (the Kitchen Ingredients report's Received Qty) unless
             // it's said to be a correction (its Adjusted Qty).
             'delivery'     => 'sometimes|boolean',
+            // Who a delivery came from and on which invoice, if known (the GRV report).
+            'supplier_id'    => 'nullable|exists:suppliers,id',
+            'invoice_number' => 'nullable|string|max:255',
         ]);
         $delivery = (bool) ($data['delivery'] ?? true);
 
@@ -257,6 +260,8 @@ class IngredientController extends BaseApiController
                 'warehouse_id'       => $data['warehouse_id'],
                 'user_id'            => $request->user()->id,
                 'type'               => $delivery ? 'in' : 'correction',
+                'supplier_id'        => $delivery ? ($data['supplier_id'] ?? null) : null,
+                'invoice_number'     => $delivery ? ($data['invoice_number'] ?? null) : null,
                 'reason'             => $data['reason'] ?? ($delivery ? 'Manual stock addition' : 'Stock correction'),
                 'quantity_before'    => $before,
                 'quantity_adjusted'  => (float) $data['quantity'],

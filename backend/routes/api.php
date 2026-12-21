@@ -280,6 +280,8 @@ Route::middleware(['auth:sanctum', 'license'])->group(function () {
         // Core's own reports.
         Route::middleware('edition:advanced_reports')->group(function () {
             Route::get('/reports/stock-movement', [StockReportController::class, 'movement']);
+            Route::get('/reports/supplier-movement', [StockReportController::class, 'supplierMovement']);
+            Route::get('/reports/grv', [StockReportController::class, 'grv']);
             Route::get('/reports/ingredient-movement', [StockReportController::class, 'ingredients']);
             Route::get('/reports/production', [StockReportController::class, 'production']);
             Route::get('/reports/stock-issues', [StockReportController::class, 'issues']);

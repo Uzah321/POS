@@ -20,6 +20,8 @@ import { offlineMutate } from '../lib/offlineMutation';
 import { SUPERMARKET_ENABLED } from '../lib/shops';
 import { hasPart } from '../lib/edition';
 import DeliveryChoice from '../components/inventory/DeliveryChoice';
+import DeliveryDetails from '../components/inventory/DeliveryDetails';
+import { deliveryPayload, NO_DELIVERY } from '../lib/delivery';
 import IssueStockModal, { type IssueItem } from '../components/inventory/IssueStockModal';
 
 function makeMutId() {
@@ -781,6 +783,7 @@ function ProductStockAdjustModal({ product, mode, onClose }: { product: any; mod
   // Delivery or correction: which column of the Stock Movement report it goes in (Core's).
   const asksDelivery = mode === 'add' && hasPart('advanced_reports');
   const [delivery, setDelivery] = useState<boolean | null>(null);
+  const [from, setFrom] = useState(NO_DELIVERY);
   const isAdd = mode === 'add';
 
   const mutation = useMutation({
@@ -812,6 +815,7 @@ function ProductStockAdjustModal({ product, mode, onClose }: { product: any; mod
       warehouse_id: Number(warehouseId),
       type: isAdd ? 'in' : 'damage',
       ...(delivery !== null ? { delivery } : {}),
+      ...(delivery ? deliveryPayload(from) : {}),
       reason: finalReason || (delivery === null ? 'Manual stock addition' : delivery ? 'Delivery' : 'Stock correction'),
       items: [{
         product_id: product.id,
@@ -845,6 +849,7 @@ function ProductStockAdjustModal({ product, mode, onClose }: { product: any; mod
             <input type="number" min="0" step="any" value={quantity} onChange={e => setQuantity(e.target.value)} placeholder="0" className={field} />
           </div>
           {asksDelivery && <DeliveryChoice value={delivery} onChange={setDelivery} />}
+          {delivery && <DeliveryDetails value={from} onChange={setFrom} />}
           {isAdd ? (
             <div>
               <label className="text-sm font-semibold text-gray-700">Cost Price <span className="text-gray-400 font-medium">optional, {activeCurrency?.code || 'USD'}</span></label>

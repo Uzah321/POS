@@ -14,17 +14,18 @@ import { exportToExcel } from '../utils/excel';
 import {
   SalesByTableReport, SalesByWaiterReport, PaymentsReport, DayComparisonReport, DiscountsVoidsReport,
 } from '../components/reports/OperationsReports';
-import StockMovementReport, { CleaningMaterialsReport, KitchenIngredientsReport } from '../components/reports/StockMovementReport';
+import GrvReport from '../components/reports/GrvReport';
+import StockMovementReport, { CleaningMaterialsReport, KitchenIngredientsReport, SupplierMovementReport } from '../components/reports/StockMovementReport';
 import ProductionReport from '../components/reports/ProductionReport';
 import FeedbackReport from '../components/reports/FeedbackReport';
 import { VatPanel, type VatFigures } from '../components/reports/VatTotals';
 import { NEXA_REPORT_TABS, useEdition } from '../lib/edition';
 
-const tabs = ['Sales', 'Sales by Table', 'Sales by Waiter', 'Payments', 'Day Comparison', 'Discounts & Voids', 'Profit & Loss', 'Inventory', 'Stock Movement', 'Cleaning Materials', 'Kitchen Ingredients', 'Production', 'Cashier Performance', 'Customer Feedback', 'Category Report', 'Daily Summary', 'Monthly Report', 'Stock Variances', 'Weighing Scales', 'Branch Consolidation', 'Cashup History', 'Day End History'];
+const tabs = ['Sales', 'Sales by Table', 'Sales by Waiter', 'Payments', 'Day Comparison', 'Discounts & Voids', 'Profit & Loss', 'Inventory', 'Stock Movement', 'Stock Movement by Supplier', 'GRV Report', 'Cleaning Materials', 'Kitchen Ingredients', 'Production', 'Cashier Performance', 'Customer Feedback', 'Category Report', 'Daily Summary', 'Monthly Report', 'Stock Variances', 'Weighing Scales', 'Branch Consolidation', 'Cashup History', 'Day End History'];
 // These report tabs carry their own Excel export (see OperationsReports).
-const SELF_EXPORTING_TABS = ['Sales by Table', 'Sales by Waiter', 'Payments', 'Day Comparison', 'Discounts & Voids', 'Stock Movement', 'Cleaning Materials', 'Kitchen Ingredients', 'Production', 'Customer Feedback'];
+const SELF_EXPORTING_TABS = ['Sales by Table', 'Sales by Waiter', 'Payments', 'Day Comparison', 'Discounts & Voids', 'Stock Movement', 'Stock Movement by Supplier', 'GRV Report', 'Cleaning Materials', 'Kitchen Ingredients', 'Production', 'Customer Feedback'];
 // Those whose own bar picks the dates, and that have no category: the page's filters have nothing to show but the branch.
-const BRANCH_ONLY_TABS = ['Day Comparison', 'Kitchen Ingredients', 'Production'];
+const BRANCH_ONLY_TABS = ['Day Comparison', 'Stock Movement by Supplier', 'GRV Report', 'Kitchen Ingredients', 'Production'];
 
 /** The VAT lines of a tab's Excel export. */
 const vatRows = (vat?: VatFigures | null): (string | number)[][] => (vat
@@ -409,6 +410,8 @@ export default function ReportsPage() {
 
       {tab === 'Sales by Table' && <SalesByTableReport from={from} to={to} branchId={branchId} />}
       {tab === 'Stock Movement' && <StockMovementReport branchId={branchId} categoryId={categoryId} />}
+      {tab === 'Stock Movement by Supplier' && <SupplierMovementReport branchId={branchId} />}
+      {tab === 'GRV Report' && <GrvReport branchId={branchId} />}
       {tab === 'Cleaning Materials' && <CleaningMaterialsReport branchId={branchId} categoryId={categoryId} />}
       {tab === 'Kitchen Ingredients' && <KitchenIngredientsReport branchId={branchId} />}
       {tab === 'Production' && <ProductionReport branchId={branchId} />}

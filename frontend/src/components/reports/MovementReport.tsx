@@ -23,11 +23,11 @@ export interface MovementData { from: string; to: string; rows: MovementRow[]; [
 /**
  * A stock movement report: each item's stock at the start of a day, week or
  * month, what moved it, and its stock at the end — with Print and Excel.
- * Stock Movement, Cleaning Materials and Kitchen Ingredients are each one of
- * these. `columns` may depend on what the server sent (Produced Qty only
+ * Stock Movement (and by Supplier), Cleaning Materials and Kitchen Ingredients
+ * are each one of these. `columns` may depend on what the server sent (Produced Qty only
  * shows when something was).
  */
-export default function MovementReport({ title, file, branchId, params, load, columns, help, note, empty, issued, issuedAlways }: {
+export default function MovementReport({ title, file, branchId, params, load, columns, help, note, empty, issued, issuedAlways, filter, about, waiting }: {
   title: string;
   /** File name of the Excel export, and the report's cache key. */
   file: string;
@@ -39,9 +39,15 @@ export default function MovementReport({ title, file, branchId, params, load, co
   note?: (data: MovementData) => ReactNode;
   empty: ReactNode;
   /** Lists who took what of these under the report. */
-  issued: IssuedItems;
+  issued?: IssuedItems;
   /** …even when nothing was issued. */
   issuedAlways?: boolean;
+  /** Something more to choose, beside the period. */
+  filter?: ReactNode;
+  /** What was chosen there, for the heading. */
+  about?: string;
+  /** What has to be chosen first; nothing is loaded until it is. */
+  waiting?: string;
 }) {
   const period = useReportPeriod();
   const { from, to, label } = period;
@@ -50,13 +56,14 @@ export default function MovementReport({ title, file, branchId, params, load, co
   const [movedOnly, setMovedOnly] = useState(false);
 
   const scope = { ...(branchId ? { branch_id: Number(branchId) } : {}), ...(warehouse ? { warehouse_id: Number(warehouse) } : {}) };
-  const { data, isFetching, isPending, error, refetch } = useQuery({
+  const { data: loaded, isFetching, isPending, error, refetch } = useQuery({
     queryKey: ['stock-report', file, from, to, branchId, warehouse, params],
     queryFn: () => load({ from, to, ...scope, ...params }).then((r) => r.data?.data as MovementData),
     placeholderData: keepPreviousData,
     staleTime: 0,
-    enabled: period.valid,
+    enabled: period.valid && !waiting,
   });
+  const data = waiting ? undefined : loaded;
 
   const cols = columns(data);
   const keys = cols.map((c) => c.key).join();
@@ -73,10 +80,10 @@ export default function MovementReport({ title, file, branchId, params, load, co
     [rows, keys],
   );
 
-  const subtitle = [label, where].filter(Boolean).join(' · ');
+  const subtitle = [about, label, where].filter(Boolean).join(' · ');
 
   const exportExcel = () => exportToExcel([
-    [title, label, where ?? ''],
+    [title, about ?? '', label, where ?? ''].filter((cell, i) => i !== 1 || cell),
     [],
     ['Code', 'Description', 'Unit', ...cols.map((c) => c.label)],
     ...rows.map((r) => [r.code, r.description, r.unit ?? '', ...cols.map((c) => Number(r[c.key] ?? 0))]),
@@ -96,6 +103,7 @@ export default function MovementReport({ title, file, branchId, params, load, co
         <ReportHeading title={title} subtitle={subtitle} busy={isFetching} onPrint={print} onExport={exportExcel} disabled={!rows.length} />
 
         <PeriodBar period={period} warehouses={warehouses} warehouse={warehouse} onWarehouse={setWarehouse} showBranch={!branchId}>
+          {filter}
           <ReportSearch value={search} onChange={setSearch} placeholder="Code or description" />
           <label className="flex items-center gap-1.5 text-sm text-gray-600 select-none">
             <input type="checkbox" checked={movedOnly} onChange={(e) => setMovedOnly(e.target.checked)} className="rounded border-gray-300" />
@@ -118,7 +126,7 @@ export default function MovementReport({ title, file, branchId, params, load, co
               </thead>
               <tbody className="divide-y divide-gray-50">
                 {rows.map((r) => (
-                  <tr key={r.product_id ?? r.ingredient_id} className="hover:bg-gray-50/60">
+                  <tr key={r.product_id ?? `i${r.ingredient_id}`} className="hover:bg-gray-50/60">
                     <td className="px-3 py-1.5 font-mono text-xs text-gray-600 whitespace-nowrap">{r.code || '—'}</td>
                     <td className="px-3 py-1.5 text-gray-900">{r.description}{r.unit ? <span className="text-gray-400"> ({r.unit})</span> : null}</td>
                     {cols.map((c) => {
@@ -133,7 +141,7 @@ export default function MovementReport({ title, file, branchId, params, load, co
                 ))}
                 {!rows.length && (
                   <tr><td colSpan={cols.length + 2} className="px-3 py-10 text-center text-gray-400">
-                    {isPending || isFetching ? 'Loading…' : (data?.rows ?? []).length ? 'Nothing matches' : empty}
+                    {waiting ?? (isPending || isFetching ? 'Loading…' : (data?.rows ?? []).length ? 'Nothing matches' : empty)}
                   </td></tr>
                 )}
               </tbody>
@@ -150,7 +158,7 @@ export default function MovementReport({ title, file, branchId, params, load, co
         )}
       </div>
 
-      {period.valid && <StockIssuesTable from={from} to={to} subtitle={subtitle} scope={scope} items={issued} always={issuedAlways} />}
+      {issued && period.valid && <StockIssuesTable from={from} to={to} subtitle={subtitle} scope={scope} items={issued} always={issuedAlways} />}
     </div>
   );
 }

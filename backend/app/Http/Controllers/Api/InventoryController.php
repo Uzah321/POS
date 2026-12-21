@@ -93,6 +93,9 @@ class InventoryController extends BaseApiController
             // Added stock that came from a supplier (GRV-…: the Stock Movement
             // report's GRV Qty) rather than a correction (its Adjusted Qty).
             'delivery'     => 'sometimes|boolean',
+            // …and, if it's known, who from and on which invoice (the GRV report).
+            'supplier_id'    => 'nullable|exists:suppliers,id',
+            'invoice_number' => 'nullable|string|max:255',
             'items'        => 'required|array|min:1',
             'items.*.product_id'         => 'required|exists:products,id',
             'items.*.product_variant_id' => 'nullable|exists:product_variants,id',
@@ -102,7 +105,11 @@ class InventoryController extends BaseApiController
 
         return DB::transaction(function () use ($data, $request) {
             $adj = StockAdjustment::create([
-                ...($data['type'] === 'in' && ($data['delivery'] ?? false) ? ['reference' => self::deliveryReference()] : []),
+                ...($data['type'] === 'in' && ($data['delivery'] ?? false) ? [
+                    'reference'      => self::deliveryReference(),
+                    'supplier_id'    => $data['supplier_id'] ?? null,
+                    'invoice_number' => $data['invoice_number'] ?? null,
+                ] : []),
                 'warehouse_id' => $data['warehouse_id'],
                 'user_id'      => $request->user()->id,
                 'type'         => $data['type'],

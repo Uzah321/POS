@@ -13,6 +13,8 @@ import { offlineMutate } from '../lib/offlineMutation';
 import { useCurrencyStore } from '../stores/currencyStore';
 import { useAuthStore } from '../stores/authStore';
 import DeliveryChoice from '../components/inventory/DeliveryChoice';
+import DeliveryDetails from '../components/inventory/DeliveryDetails';
+import { deliveryPayload, NO_DELIVERY } from '../lib/delivery';
 import IssueStockModal, { type IssueItem } from '../components/inventory/IssueStockModal';
 
 // A saved ingredient's empty SKU/barcode/stock unit come back as null —
@@ -491,10 +493,11 @@ function StockAdjustModal({ ingredient, mode, onClose }: { ingredient: any; mode
   const [customReason, setCustomReason] = useState('');
   // Which column of the Kitchen Ingredients report it goes in: Received, or Adjusted.
   const [delivery, setDelivery] = useState<boolean | null>(null);
+  const [from, setFrom] = useState(NO_DELIVERY);
   const isAdd = mode === 'add';
 
   const mutation = useMutation({
-    mutationFn: (payload: { warehouse_id: number; quantity: number; reason?: string; delivery?: boolean }) =>
+    mutationFn: (payload: { warehouse_id: number; quantity: number; reason?: string; delivery?: boolean; supplier_id?: number; invoice_number?: string }) =>
       offlineMutate(
         () => (isAdd ? ingredientsApi.addStock(ingredient.id, payload) : ingredientsApi.subtractStock(ingredient.id, payload as any)),
         'ingredient_stocks', isAdd ? 'add' : 'subtract', payload, ingredient.id
@@ -527,7 +530,7 @@ function StockAdjustModal({ ingredient, mode, onClose }: { ingredient: any; mode
     const finalReason = reason === 'Other' ? customReason.trim() : reason;
     if (!isAdd && !finalReason) { toast.error('Select or enter a reason'); return; }
     if (isAdd && delivery === null) { toast.error('Say whether it’s a delivery or a correction'); return; }
-    mutation.mutate({ warehouse_id: Number(warehouseId), quantity: qty, reason: finalReason || undefined, ...(isAdd && delivery !== null ? { delivery } : {}) });
+    mutation.mutate({ warehouse_id: Number(warehouseId), quantity: qty, reason: finalReason || undefined, ...(isAdd && delivery !== null ? { delivery } : {}), ...(isAdd && delivery ? deliveryPayload(from) : {}) });
   };
 
   return (
@@ -564,6 +567,7 @@ function StockAdjustModal({ ingredient, mode, onClose }: { ingredient: any; mode
             />
           </div>
           {isAdd && <DeliveryChoice value={delivery} onChange={setDelivery} />}
+          {delivery && <DeliveryDetails value={from} onChange={setFrom} />}
           {!isAdd && (
             <div>
               <label className="text-sm font-semibold text-gray-700">Reason *</label>

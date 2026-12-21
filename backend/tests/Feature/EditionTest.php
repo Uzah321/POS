@@ -47,6 +47,8 @@ class EditionTest extends TestCase
         ['GET', '/api/ingredients'],
         ['GET', '/api/reports/profit-loss'],
         ['GET', '/api/reports/stock-movement'],
+        ['GET', '/api/reports/supplier-movement'],
+        ['GET', '/api/reports/grv'],
         ['GET', '/api/reports/ingredient-movement'],
         ['GET', '/api/reports/production'],
         ['GET', '/api/reports/stock-issues'],

@@ -43,7 +43,7 @@ export const ingredientsApi = {
   ordering: (id: number) => api.get(`/ingredients/${id}/ordering`),
   syncOrdering: (id: number, settings: Array<{ branch_id: number; recommended_quantity?: number; minimum_quantity?: number }>) =>
     api.put(`/ingredients/${id}/ordering`, { settings }),
-  addStock: (id: number, data: { warehouse_id: number; quantity: number; reason?: string; delivery?: boolean }) =>
+  addStock: (id: number, data: { warehouse_id: number; quantity: number; reason?: string; delivery?: boolean; supplier_id?: number; invoice_number?: string }) =>
     api.post(`/ingredients/${id}/add-stock`, data),
   subtractStock: (id: number, data: { warehouse_id: number; quantity: number; reason: string }) =>
     api.post(`/ingredients/${id}/subtract-stock`, data),
@@ -163,6 +163,10 @@ export const reportsApi = {
   // The stock reports, each { from, to: yyyy-mm-dd, branch_id?, warehouse_id? }
   /** …and category_id?, items? ('internal': only products marked Not for sale) — Inventory Transactions Movement. */
   stockMovement: (params: object) => api.get('/reports/stock-movement', { params }),
+  /** …and supplier_id: the same, of one supplier's items. */
+  supplierMovement: (params: object) => api.get('/reports/supplier-movement', { params }),
+  /** Goods received from suppliers, by invoice. */
+  grv: (params: object) => api.get('/reports/grv', { params }),
   ingredientMovement: (params: object) => api.get('/reports/ingredient-movement', { params }),
   production: (params: object) => api.get('/reports/production', { params }),
   /** …and items? ('products' | 'internal' | 'ingredients') — who took what (Issue Stock). */

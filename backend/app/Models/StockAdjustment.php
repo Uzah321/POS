@@ -5,7 +5,7 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
 
 class StockAdjustment extends Model
 {
-    protected $fillable = ['reference', 'warehouse_id', 'user_id', 'type', 'reason', 'issued_to'];
+    protected $fillable = ['reference', 'warehouse_id', 'user_id', 'type', 'reason', 'issued_to', 'supplier_id', 'invoice_number'];
 
     protected static function booted(): void
     {
@@ -14,5 +14,6 @@ class StockAdjustment extends Model
 
     public function warehouse(): BelongsTo { return $this->belongsTo(Warehouse::class); }
     public function user(): BelongsTo { return $this->belongsTo(User::class); }
+    public function supplier(): BelongsTo { return $this->belongsTo(Supplier::class); }
     public function items(): HasMany { return $this->hasMany(StockAdjustmentItem::class); }
 }

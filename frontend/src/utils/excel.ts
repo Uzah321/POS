@@ -19,18 +19,24 @@ export function exportToExcel(
   XLSX.writeFile(wb, filename.endsWith('.xlsx') ? filename : `${filename}.xlsx`);
 }
 
-/** Export multiple sheets */
+/**
+ * Export multiple sheets. A sheet with `filter` gets Excel's filter arrows on
+ * its first row (the column headings), so it can be filtered column by column.
+ */
 export function exportToExcelMultiSheet(
-  sheets: { name: string; rows: (string | number | null | undefined)[][] }[],
+  sheets: { name: string; rows: (string | number | null | undefined)[][]; filter?: boolean }[],
   filename: string,
 ) {
   const wb = XLSX.utils.book_new();
-  for (const { name, rows } of sheets) {
+  for (const { name, rows, filter } of sheets) {
     const ws = XLSX.utils.aoa_to_sheet(rows);
     const colWidths = rows[0]?.map((_, ci) =>
       Math.min(40, Math.max(10, ...rows.map(r => String(r[ci] ?? '').length + 2)))
     );
     if (colWidths) ws['!cols'] = colWidths.map(w => ({ wch: w }));
+    if (filter && rows.length > 0 && rows[0].length > 0) {
+      ws['!autofilter'] = { ref: XLSX.utils.encode_range({ s: { r: 0, c: 0 }, e: { r: rows.length - 1, c: rows[0].length - 1 } }) };
+    }
     XLSX.utils.book_append_sheet(wb, ws, name.slice(0, 31)); // Excel sheet name limit
   }
   XLSX.writeFile(wb, filename.endsWith('.xlsx') ? filename : `${filename}.xlsx`);

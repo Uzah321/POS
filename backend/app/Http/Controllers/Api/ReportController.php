@@ -1714,6 +1714,82 @@ class ReportController extends BaseApiController
         ]);
     }
 
+    /**
+     * GET /reports/tenders — every receipt in the period under the tender it
+     * was paid with: one line per receipt per tender ("ZWG Swipe", "USD Cash"),
+     * so a receipt paid two ways is under both, each with its own part. The
+     * amount is shown as tendered (ZWG at the rate the till used) and in USD,
+     * the currency every amount is kept in. Cash is net of change given back,
+     * as on the Payment Report; a payment from before tills recorded their
+     * currency (29 Nov 2026) was taken in USD.
+     */
+    public function tenderReport(Request $request): \Illuminate\Http\JsonResponse
+    {
+        $request->validate(['date_from' => 'required|date', 'date_to' => 'required|date']);
+        $sales = $this->scopedSales($request, $request->date_from, $request->date_to)
+            ->with(['payments:id,sale_id,method,amount,currency_code,exchange_rate', 'cashier:id,name'])
+            ->orderBy('sales.completed_at')->orderBy('sales.id')
+            ->get(['id', 'reference', 'user_id', 'status', 'completed_at', 'change_due', 'total']);
+
+        $rows = [];
+        foreach ($sales as $sale) {
+            $change = (float) $sale->change_due;
+            $at = $sale->completed_at ? ShopTime::local($sale->completed_at) : null;
+            $lines = [];
+            foreach ($sale->payments as $payment) {
+                $usd = (float) $payment->amount;
+                if ($payment->method === 'cash' && $change > 0) {
+                    $deduct = min($change, $usd);
+                    $usd -= $deduct;
+                    $change -= $deduct;
+                }
+                if ($usd <= 0 && (float) $payment->amount > 0) {
+                    continue; // all of it went back as change
+                }
+                $currency = $payment->currency_code ?: \App\Models\Currency::BASE;
+                $rate = $payment->currency_code ? (float) ($payment->exchange_rate ?: 1) : 1.0;
+                $key = $payment->method . '|' . $currency;
+                // Two payments of one tender on a receipt are one line.
+                $lines[$key] ??= ['method' => $payment->method, 'currency' => $currency, 'rate' => $rate, 'usd' => 0.0];
+                $lines[$key]['usd'] += $usd;
+            }
+            foreach ($lines as $key => $line) {
+                $rows[] = [
+                    'sale_id'   => $sale->id,
+                    'receipt'   => $sale->reference,
+                    'date'      => $at?->toDateString(),
+                    'time'      => $at?->format('H:i'),
+                    'cashier'   => $sale->cashier?->name,
+                    'status'    => $sale->status,
+                    'tender'    => $key,
+                    'method'    => $line['method'],
+                    'currency'  => $line['currency'],
+                    'rate'      => round($line['rate'], 6),
+                    'amount'    => round($line['usd'] * $line['rate'], 2),
+                    'usd'       => round($line['usd'], 6),
+                    'split'     => count($lines) > 1,
+                    'sale_total'=> round((float) $sale->total, 6),
+                ];
+            }
+        }
+
+        $tenders = collect($rows)->groupBy('tender')->map(fn ($lines, $key) => [
+            'tender'   => $key,
+            'method'   => $lines[0]['method'],
+            'currency' => $lines[0]['currency'],
+            'receipts' => $lines->count(),
+            'amount'   => round($lines->sum('amount'), 2),
+            'usd'      => round($lines->sum('usd'), 6),
+        ])->sortByDesc('usd')->values();
+
+        return $this->success([
+            'rows'     => $rows,
+            'tenders'  => $tenders,
+            'receipts' => $sales->count(),
+            'usd'      => round(collect($rows)->sum('usd'), 6),
+        ]);
+    }
+
     /** Side-by-side figures for two single days. */
     public function dayComparison(Request $request): \Illuminate\Http\JsonResponse
     {

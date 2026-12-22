@@ -180,6 +180,7 @@ export const reportsApi = {
   salesByTable: (params?: object) => api.get('/reports/sales-by-table', { params }),
   salesByWaiter: (params?: object) => api.get('/reports/sales-by-waiter', { params }),
   payments: (params?: object) => api.get('/reports/payments', { params }),
+  tenders: (params?: object) => api.get('/reports/tenders', { params }),
   dayComparison: (params?: object) => api.get('/reports/day-comparison', { params }),
   discountsVoids: (params?: object) => api.get('/reports/discounts-voids', { params }),
 };

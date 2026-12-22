@@ -290,6 +290,7 @@ Route::middleware(['auth:sanctum', 'license'])->group(function () {
             Route::get('/reports/sales-by-table', [ReportController::class, 'salesByTable']);
             Route::get('/reports/sales-by-waiter', [ReportController::class, 'salesByWaiter']);
             Route::get('/reports/day-comparison', [ReportController::class, 'dayComparison']);
+            Route::get('/reports/tenders', [ReportController::class, 'tenderReport']);
             Route::get('/reports/discounts-voids', [ReportController::class, 'discountsVoids']);
             Route::get('/reports/categories', [ReportController::class, 'categoryReport']);
             Route::get('/reports/monthly', [ReportController::class, 'monthlyReport']);

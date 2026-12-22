@@ -14,7 +14,7 @@ use Illuminate\Support\Carbon;
 use Tests\TestCase;
 
 /**
- * Receipts by Tender: each receipt under the tender it was paid with
+ * Sales by Tender: each receipt under the tender it was paid with
  * (USD Cash, ZWG Swipe…), in the tendered currency and in USD.
  */
 class TenderReportTest extends TestCase

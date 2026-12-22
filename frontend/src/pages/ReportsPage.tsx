@@ -22,9 +22,9 @@ import FeedbackReport from '../components/reports/FeedbackReport';
 import { VatPanel, type VatFigures } from '../components/reports/VatTotals';
 import { NEXA_REPORT_TABS, useEdition } from '../lib/edition';
 
-const tabs = ['Sales', 'Sales by Table', 'Sales by Waiter', 'Payments', 'Receipts by Tender', 'Day Comparison', 'Discounts & Voids', 'Profit & Loss', 'Inventory', 'Stock Movement', 'Stock Movement by Supplier', 'GRV Report', 'Cleaning Materials', 'Kitchen Ingredients', 'Production', 'Cashier Performance', 'Customer Feedback', 'Category Report', 'Daily Summary', 'Monthly Report', 'Stock Variances', 'Weighing Scales', 'Branch Consolidation', 'Cashup History', 'Day End History'];
+const tabs = ['Sales', 'Sales by Table', 'Sales by Waiter', 'Payments', 'Sales by Tender', 'Day Comparison', 'Discounts & Voids', 'Profit & Loss', 'Inventory', 'Stock Movement', 'Stock Movement by Supplier', 'GRV Report', 'Cleaning Materials', 'Kitchen Ingredients', 'Production', 'Cashier Performance', 'Customer Feedback', 'Category Report', 'Daily Summary', 'Monthly Report', 'Stock Variances', 'Weighing Scales', 'Branch Consolidation', 'Cashup History', 'Day End History'];
 // These report tabs carry their own Excel export (see OperationsReports).
-const SELF_EXPORTING_TABS = ['Sales by Table', 'Sales by Waiter', 'Payments', 'Receipts by Tender', 'Day Comparison', 'Discounts & Voids', 'Stock Movement', 'Stock Movement by Supplier', 'GRV Report', 'Cleaning Materials', 'Kitchen Ingredients', 'Production', 'Customer Feedback'];
+const SELF_EXPORTING_TABS = ['Sales by Table', 'Sales by Waiter', 'Payments', 'Sales by Tender', 'Day Comparison', 'Discounts & Voids', 'Stock Movement', 'Stock Movement by Supplier', 'GRV Report', 'Cleaning Materials', 'Kitchen Ingredients', 'Production', 'Customer Feedback'];
 // Those whose own bar picks the dates, and that have no category: the page's filters have nothing to show but the branch.
 const BRANCH_ONLY_TABS = ['Day Comparison', 'Stock Movement by Supplier', 'GRV Report', 'Kitchen Ingredients', 'Production'];
 
@@ -301,7 +301,7 @@ export default function ReportsPage() {
       {/* Filters — only if this tab has one to show */}
       {(!BRANCH_ONLY_TABS.includes(tab) || (isAdmin && (branchData as any[]).length > 1)) && (
       <div className="bg-white rounded-md p-4 shadow-sm border border-gray-100 flex flex-wrap gap-3 items-center">
-        {['Sales', 'Sales by Table', 'Sales by Waiter', 'Payments', 'Receipts by Tender', 'Discounts & Voids', 'Profit & Loss', 'Cashier Performance', 'Category Report', 'Stock Variances', 'Weighing Scales', 'Branch Consolidation', 'Cashup History'].includes(tab) && (
+        {['Sales', 'Sales by Table', 'Sales by Waiter', 'Payments', 'Sales by Tender', 'Discounts & Voids', 'Profit & Loss', 'Cashier Performance', 'Category Report', 'Stock Variances', 'Weighing Scales', 'Branch Consolidation', 'Cashup History'].includes(tab) && (
           <>
             <label className="text-sm text-gray-600">From:</label>
             <input type="date" value={from} onChange={(e) => setFrom(e.target.value)} className="border border-gray-200 rounded-lg px-3 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-amber-500" />
@@ -419,7 +419,7 @@ export default function ReportsPage() {
       {tab === 'Customer Feedback' && <FeedbackReport branchId={branchId} />}
       {tab === 'Sales by Waiter' && <SalesByWaiterReport from={from} to={to} branchId={branchId} />}
       {tab === 'Payments' && <PaymentsReport from={from} to={to} branchId={branchId} />}
-      {tab === 'Receipts by Tender' && <TenderReport from={from} to={to} branchId={branchId} />}
+      {tab === 'Sales by Tender' && <TenderReport from={from} to={to} branchId={branchId} />}
       {tab === 'Day Comparison' && <DayComparisonReport branchId={branchId} />}
       {tab === 'Discounts & Voids' && <DiscountsVoidsReport from={from} to={to} branchId={branchId} />}
 

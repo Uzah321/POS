@@ -35,7 +35,7 @@ const usd = (n: number) => `$${number(n)}`;
 const longDate = (d: string | null) => (d ? new Date(`${d}T12:00:00`).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' }) : '');
 
 /**
- * Receipts by Tender: every receipt in the period under the tender it was
+ * Sales by Tender: every receipt in the period under the tender it was
  * paid with (USD Cash, ZWG Swipe…), filtered to the tenders ticked, in the
  * tendered currency and in USD, and to Excel as shown.
  */
@@ -80,7 +80,7 @@ export default function TenderReport({ from, to, branchId }: { from: string; to:
       {
         name: 'Totals by tender',
         rows: [
-          [`Receipts by Tender, ${longDate(from)} to ${longDate(to)}`],
+          [`Sales by Tender, ${longDate(from)} to ${longDate(to)}`],
           [],
           ['Tender', 'Currency', 'Receipts', 'Amount tendered', 'Amount (USD)'],
           ...shownTenders.map((t) => {
@@ -92,7 +92,7 @@ export default function TenderReport({ from, to, branchId }: { from: string; to:
           ['A receipt paid with two tenders is under each, with its own part. Cash is net of change given back.'],
         ],
       },
-    ], `receipts-by-tender-${from}-${to}`);
+    ], `sales-by-tender-${from}-${to}`);
   };
 
   const panel = 'bg-white rounded-md p-5 shadow-sm border border-gray-100';
@@ -127,7 +127,7 @@ export default function TenderReport({ from, to, branchId }: { from: string; to:
       <div className={panel}>
         <div className="flex items-center justify-between gap-3 flex-wrap mb-3">
           <div>
-            <h3 className="font-semibold text-gray-800">Receipts by Tender</h3>
+            <h3 className="font-semibold text-gray-800">Sales by Tender</h3>
             <p className="text-xs text-gray-400">A receipt paid with two tenders is under each, with its own part. Cash is net of change given back.</p>
           </div>
           <div className="flex items-center gap-2 flex-wrap">

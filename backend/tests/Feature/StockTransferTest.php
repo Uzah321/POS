@@ -123,6 +123,19 @@ class StockTransferTest extends TestCase
         $this->assertSame(3.0, $this->stock($this->beef, $this->mainStore));
     }
 
+    public function test_each_branchs_copy_of_a_product_says_whose_it_is(): void
+    {
+        // The kitchen's own Beef, as a transfer there makes it: same name and code.
+        $kitchenBeef = $this->product('Beef', $this->kitchen, 'BEEF');
+        Stock::create(['product_id' => $kitchenBeef->id, 'warehouse_id' => $this->kitchenStore->id, 'quantity' => 2]);
+
+        $products = collect($this->actingAs($this->admin)->getJson('/api/products?search=Beef&per_page=50')->assertOk()->json('data.data'));
+        $this->assertEqualsCanonicalizing(['Main Branch', 'Kitchen'], $products->where('sku', 'BEEF')->pluck('branch.name')->all());
+
+        $levels = collect($this->actingAs($this->admin)->getJson('/api/inventory/stock-levels?search=Beef&per_page=50')->assertOk()->json('data.data'));
+        $this->assertEqualsCanonicalizing(['Main Branch', 'Kitchen'], $levels->where('sku', 'BEEF')->pluck('branch.name')->all());
+    }
+
     public function test_cancelling_after_dispatch_puts_the_stock_back(): void
     {
         Stock::create(['product_id' => $this->beef->id, 'warehouse_id' => $this->mainStore->id, 'quantity' => 6]);

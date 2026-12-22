@@ -7,6 +7,8 @@ import { useAuthStore } from '../stores/authStore';
 import { useCurrencyStore } from '../stores/currencyStore';
 import Pagination from '../components/ui/Pagination';
 import BranchFilter from '../components/BranchFilter';
+import BranchTag from '../components/BranchTag';
+import { useShowBranchNames } from '../hooks/useBranchNames';
 import InventoryImportModal from '../components/inventory/InventoryImportModal';
 import AddStockModal from '../components/inventory/AddStockModal';
 import IssueStockModal from '../components/inventory/IssueStockModal';
@@ -20,6 +22,8 @@ export default function InventoryPage() {
   const [filter, setFilter] = useState(searchParams.get('filter') ?? '');
   const [showImport, setShowImport] = useState(false);
   const [branchId, setBranchId] = useState('');
+  // Every branch has its own copy of a product: on All Branches, say whose each one is.
+  const showBranch = useShowBranchNames(branchId);
 
   const [showAddStock, setShowAddStock] = useState(false);
   const [showIssue, setShowIssue] = useState(false);
@@ -178,6 +182,7 @@ export default function InventoryPage() {
                         <div className="flex items-center gap-2">
                           {(isLow || isOut) && <AlertTriangle size={14} className={isOut ? 'text-red-500' : 'text-yellow-500'} />}
                           <span className="text-sm font-medium text-gray-900">{s.name}</span>
+                          {showBranch && <BranchTag name={s.branch?.name} />}
                           {s.not_for_sale && (
                             <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded-full bg-gray-100 text-gray-600" title="The shop uses it itself — it never shows on a till">Not for sale</span>
                           )}

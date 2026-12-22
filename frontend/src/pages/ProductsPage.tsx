@@ -9,6 +9,8 @@ import { costInCurrency, useCurrencyStore } from '../stores/currencyStore';
 import { Plus, Search, Edit, Package, X, Loader2, AlertTriangle, Tag, FileSpreadsheet, WifiOff, Trash2, Layers, BookOpen, Ruler, Image as ImageIcon, ChefHat, PackagePlus, PackageMinus, PackageOpen, History, WandSparkles } from 'lucide-react';
 import Pagination from '../components/ui/Pagination';
 import RowActionsMenu from '../components/ui/RowActionsMenu';
+import BranchTag from '../components/BranchTag';
+import { useShowBranchNames } from '../hooks/useBranchNames';
 import { useForm } from 'react-hook-form';
 import { z } from 'zod';
 import { zodResolver } from '@hookform/resolvers/zod';
@@ -1018,6 +1020,8 @@ export default function ProductsPage() {
   const [search, setSearch] = useState('');
   const [page, setPage] = useState(1);
   const [branchId, setBranchId] = useState('');
+  // Every branch has its own copy of a product: on All Branches, say whose each one is.
+  const showBranch = useShowBranchNames(branchId);
   const [modal, setModal] = useState<{ open: boolean; product?: any }>({ open: false });
   const [adjustFor, setAdjustFor] = useState<{ product: any; mode: 'add' | 'subtract' } | null>(null);
   const [historyFor, setHistoryFor] = useState<any>(null);
@@ -1431,6 +1435,7 @@ export default function ProductsPage() {
                           <div>
                             <div className="flex items-center gap-1.5">
                               <p className="text-sm font-semibold text-gray-900">{p.name}</p>
+                              {showBranch && <BranchTag name={p.branch?.name} />}
                               {p.made_to_order && (
                                 <span className="inline-flex items-center gap-1 text-[10px] font-semibold px-1.5 py-0.5 rounded-full bg-orange-100 text-orange-700" title="Assembled from its recipe when sold — see Production → Ingredients & Cost">
                                   <ChefHat size={10} /> Made on Order

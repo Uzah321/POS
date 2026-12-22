@@ -19,7 +19,8 @@ class ProductController extends BaseApiController
         $branchId = $this->effectiveBranchId($request);
         $businessType = $this->effectiveBusinessType($request);
 
-        $query = Product::with('category', 'brand', 'unit', 'taxRate', 'scale:id,name')
+        // The branch too: each has its own copy of a product, alike but for it.
+        $query = Product::with('category', 'brand', 'unit', 'taxRate', 'scale:id,name', 'branch:id,name')
             ->withSum('stocks', 'quantity')
             ->when($branchId, fn($q) => $q->where('branch_id', $branchId))
             ->when($businessType, fn($q) => $this->scopeProductsToBusinessType($q, $businessType))

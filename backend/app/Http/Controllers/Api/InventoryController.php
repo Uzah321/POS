@@ -49,7 +49,7 @@ class InventoryController extends BaseApiController
                 ->pluck('id');
         }
 
-        $query = Product::with('category')
+        $query = Product::with('category', 'branch:id,name')
             ->withSum('stocks', 'quantity')
             ->when($branchId, fn($q) => $q->where('branch_id', $branchId))
             ->when($businessType, fn($q) => $this->scopeProductsToBusinessType($q, $businessType))

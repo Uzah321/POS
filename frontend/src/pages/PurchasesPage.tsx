@@ -1,7 +1,7 @@
 import { useState, useEffect, useRef } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { purchaseOrdersApi, suppliersApi, branchesApi, warehousesApi, settingsApi } from '../api';
-import { Plus, Search, CheckCircle, Loader2, X, Truck, Eye, Printer, PackageCheck, FileText, Trash2 } from 'lucide-react';
+import { Plus, Search, CheckCircle, Loader2, X, Truck, Eye, Printer, PackageCheck, FileText, Trash2, AlertTriangle } from 'lucide-react';
 import Pagination from '../components/ui/Pagination';
 import RowActionsMenu from '../components/ui/RowActionsMenu';
 import { useForm } from 'react-hook-form';
@@ -500,6 +500,11 @@ function GoodsReceiptModal({ po, onClose }: { po: any; onClose: () => void }) {
   };
 
   const totalUsd = toUsd(lines.reduce((s, l) => s + l.quantity * l.unit_cost, 0));
+  // The supplier's invoice against what's being received, both in the
+  // currency typed in: a difference is VAT, a price change, or a typing slip.
+  const invoiceTyped = invoiceAmount.trim() !== '' && isFinite(Number(invoiceAmount));
+  const invoiceDiffUsd = invoiceTyped ? toUsd(Number(invoiceAmount)) - totalUsd : 0;
+  const invoiceMatches = Math.abs(invoiceDiffUsd * rate) < 0.005;
 
   return (
     <div className="fixed inset-0 z-[70] flex items-center justify-center bg-black/60 p-4">
@@ -597,6 +602,17 @@ function GoodsReceiptModal({ po, onClose }: { po: any; onClose: () => void }) {
           <div className="flex justify-between text-base font-bold border-t pt-3">
             <span>Receiving Total</span><span className="text-emerald-600">{formatAmount(totalUsd)}</span>
           </div>
+          {invoiceTyped && (
+            <div role="status" className={`flex justify-between gap-3 text-sm rounded-lg px-3 py-2 ${invoiceMatches ? 'bg-emerald-50 text-emerald-800' : 'bg-amber-50 text-amber-800 border border-amber-200'}`}>
+              <span className="flex items-center gap-1.5">
+                {invoiceMatches ? <PackageCheck size={14} /> : <AlertTriangle size={14} />}
+                {invoiceMatches
+                  ? `Matches the invoice amount of ${formatAmount(toUsd(Number(invoiceAmount)))}`
+                  : `Invoice ${formatAmount(toUsd(Number(invoiceAmount)))} is ${formatAmount(Math.abs(invoiceDiffUsd))} ${invoiceDiffUsd > 0 ? 'more' : 'less'} than the goods received`}
+              </span>
+              {!invoiceMatches && <span className="text-xs text-amber-700 text-right">Check the quantities and unit costs, or VAT on the invoice</span>}
+            </div>
+          )}
           <p className="text-xs text-gray-400">Currency: {activeCurrency?.symbol ?? '$'}. Stock will be added to {po.warehouse?.name ?? 'the PO warehouse'} on save.</p>
           <p className="text-xs text-amber-600">Lines marked "Bulk" arrive as sealed cases and will show up under Production → Break Bulk / Cases, waiting to be broken into individual units.</p>
         </div>

@@ -12,6 +12,7 @@ use App\Models\Warehouse;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Spatie\Permission\Models\Permission;
 use Spatie\Permission\Models\Role;
+use App\Support\ShopTime;
 use Tests\TestCase;
 
 /**
@@ -71,7 +72,7 @@ class SalesByWaiterTest extends TestCase
         $sale = $this->openTab();
         $this->postJson("/api/sales/{$sale->id}/close-tab", ['payments' => [['method' => 'cash', 'amount' => 5.50]]])->assertOk();
 
-        $today = now()->toDateString();
+        $today = ShopTime::today();
         $this->getJson("/api/reports/sales-by-waiter?date_from={$today}&date_to={$today}")
             ->assertOk()
             ->assertJsonPath('data.0.name', 'Tendai')

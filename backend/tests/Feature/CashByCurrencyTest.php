@@ -18,6 +18,7 @@ use Illuminate\Support\Facades\DB;
 use Spatie\Permission\Models\Permission;
 use Spatie\Permission\Models\Role;
 use Spatie\Permission\PermissionRegistrar;
+use App\Support\ShopTime;
 use Tests\TestCase;
 
 /**
@@ -321,7 +322,7 @@ class CashByCurrencyTest extends TestCase
         $this->exchange(['from_currency' => 'ZAR', 'from_amount' => 50, 'to_currency' => 'USD', 'rate' => 18.5]);   // $2.70
 
         $this->actingAs($this->manager, 'sanctum')->postJson('/api/end-of-day', [
-            'report_date' => now()->toDateString(), 'opening_cash' => 0, 'counts' => ['USD' => 12.70, 'ZAR' => 42.5],
+            'report_date' => ShopTime::today(), 'opening_cash' => 0, 'counts' => ['USD' => 12.70, 'ZAR' => 42.5],
         ])->assertCreated();
 
         $eod = EndOfDay::sole();
@@ -331,7 +332,7 @@ class CashByCurrencyTest extends TestCase
         $this->assertEqualsWithDelta(12.70 + 42.5 / 18.5, (float) $eod->actual_cash, 0.0001);
         $this->assertEqualsWithDelta(19, (float) $eod->total_sales, 0.0001);   // the exchange isn't sales
 
-        $closed = $this->actingAs($this->manager, 'sanctum')->getJson('/api/end-of-day/report?date=' . now()->toDateString())->assertOk()->json('data');
+        $closed = $this->actingAs($this->manager, 'sanctum')->getJson('/api/end-of-day/report?date=' . ShopTime::today())->assertOk()->json('data');
         $this->assertEqualsWithDelta(42.5, $this->line($closed['cash_by_currency'], 'ZAR')['counted'], 0.001);
         $this->assertCount(1, $closed['exchanges']);
     }

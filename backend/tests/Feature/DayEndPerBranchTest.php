@@ -10,6 +10,7 @@ use App\Models\User;
 use App\Models\Warehouse;
 use Database\Seeders\DatabaseSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use App\Support\ShopTime;
 use Tests\TestCase;
 
 /**
@@ -58,14 +59,14 @@ class DayEndPerBranchTest extends TestCase
     private function summary(User $as, ?Branch $branch = null): array
     {
         return $this->actingAs($as)->getJson('/api/end-of-day/summary?' . http_build_query(array_filter([
-            'date' => now()->toDateString(), 'branch_id' => $branch?->id,
+            'date' => ShopTime::today(), 'branch_id' => $branch?->id,
         ])))->assertOk()->json('data');
     }
 
     private function close(User $as, ?Branch $branch = null)
     {
         return $this->actingAs($as)->postJson('/api/end-of-day', array_filter([
-            'branch_id' => $branch?->id, 'report_date' => now()->toDateString(), 'opening_cash' => 0, 'actual_cash' => 0,
+            'branch_id' => $branch?->id, 'report_date' => ShopTime::today(), 'opening_cash' => 0, 'actual_cash' => 0,
         ], fn ($v) => $v !== null));
     }
 

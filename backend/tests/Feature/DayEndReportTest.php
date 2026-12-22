@@ -17,6 +17,7 @@ use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Spatie\Permission\Models\Permission;
 use Spatie\Permission\Models\Role;
+use App\Support\ShopTime;
 use Tests\TestCase;
 
 /**
@@ -45,7 +46,7 @@ class DayEndReportTest extends TestCase
         }
         Role::firstOrCreate(['name' => 'manager', 'guard_name' => 'web'])->givePermissionTo(['manage_day_end', 'create_sales']);
         $this->manager = tap(User::factory()->create(['branch_id' => $this->branch->id, 'name' => 'Rudo']))->assignRole('manager');
-        $this->today = now()->toDateString();
+        $this->today = ShopTime::today();
     }
 
     /** A sale paid as given: [method => amount]. */

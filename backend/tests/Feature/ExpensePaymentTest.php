@@ -19,6 +19,7 @@ use Illuminate\Foundation\Testing\RefreshDatabase;
 use Spatie\Permission\Models\Permission;
 use Spatie\Permission\Models\Role;
 use Spatie\Permission\PermissionRegistrar;
+use App\Support\ShopTime;
 use Tests\TestCase;
 
 /**
@@ -41,7 +42,7 @@ class ExpensePaymentTest extends TestCase
     {
         parent::setUp();
         $this->withoutDefer();
-        $this->today = now()->toDateString();
+        $this->today = ShopTime::today();
 
         $this->branch = Branch::create(['name' => 'Main', 'code' => 'MAIN', 'currency' => 'USD', 'is_active' => true, 'is_main' => true]);
         Warehouse::create(['name' => 'Main WH', 'code' => 'WH-MAIN', 'branch_id' => $this->branch->id, 'is_active' => true, 'is_default' => true]);
@@ -234,7 +235,7 @@ class ExpensePaymentTest extends TestCase
 
         $this->pay($id, ['paid_from' => 'elsewhere', 'paid_on' => $this->today])->assertOk();
         $payment = RentalPayment::sole();
-        $this->assertSame([$lease->id, now()->format('Y-m'), 500.0, $id], [$payment->rental_id, $payment->period, (float) $payment->amount, $payment->expense_id]);
+        $this->assertSame([$lease->id, substr($this->today, 0, 7), 500.0, $id], [$payment->rental_id, $payment->period, (float) $payment->amount, $payment->expense_id]);
         $this->assertSame([$payment->id], $this->actingAs($this->accountant, 'sanctum')->getJson("/api/rentals/{$lease->id}/payments")->json('data.data.*.id'));
 
         $costs = $this->costs();
